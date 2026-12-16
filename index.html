@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <meta name="description" content="cinne, uma seleção de curtas completos e um catálogo editorial de filmes e séries.">
+  <title>cinne · Filmes, séries e curtas</title>
+  <link rel="icon" type="image/png" href="assets/icon.png">
+  <link rel="preload" href="assets/art/spring-hero.webp" as="image" fetchpriority="high">
+  <link rel="stylesheet" href="assets/cine.css">
+  <script defer src="assets/catalog.js"></script>
+  <script defer src="assets/cine.js"></script>
+</head>
+<body>
+  <a class="skip" href="#conteudo">Pular para o conteúdo</a>
+  <header class="site-header">
+    <a class="brand" href="#inicio" aria-label="cinne, início"><span class="brand-mark" aria-hidden="true"></span><span>cinne</span></a>
+    <nav class="nav" aria-label="Catálogo">
+      <a class="nav-desktop" href="#inicio" data-nav="inicio">Início</a>
+      <a href="#filmes" data-nav="filmes">Filmes</a>
+      <a href="#series" data-nav="series">Séries</a>
+      <a href="#curtas" data-nav="curtas">Curtas</a>
+      <a class="nav-desktop" href="#explorar" data-nav="explorar">Explorar</a>
+    </nav>
+    <div class="header-tools">
+      <button class="header-action header-search" type="button" id="search-toggle" data-open-search data-icon="search" aria-label="Buscar no cinne" aria-haspopup="dialog"><span>Buscar</span><kbd aria-hidden="true">/</kbd></button>
+      <a class="header-action" href="#lista" data-nav="lista" data-icon="bookmark" aria-label="Minha lista"><span>Minha lista</span></a>
+    </div>
+  </header>
+
+  <main id="conteudo" tabindex="-1">
+    <section class="hero" id="hero" aria-label="Destaques" aria-roledescription="carrossel">
+      <div class="hero-art" aria-hidden="true"></div>
+      <div class="hero-copy"></div>
+      <div class="hero-selection" role="group" aria-label="Controles dos destaques" aria-describedby="hero-controls-help">
+        <span class="sr-only" id="hero-controls-help">Escolher um destaque interrompe a troca automática.</span>
+        <button class="icon" type="button" data-step="-1" data-icon="left" aria-label="Destaque anterior"></button>
+        <div class="hero-options"></div>
+        <button class="icon" type="button" data-step="1" data-icon="right" aria-label="Próximo destaque"></button>
+      </div>
+    </section>
+    <div class="catalog" id="catalog"></div>
+    <article class="title-page" id="title-page" aria-labelledby="title-heading" hidden></article>
+    <noscript><p class="noscript">Ative o JavaScript para explorar o catálogo do cinne.</p></noscript>
+  </main>
+
+  <footer class="footer">
+    <a class="brand" href="#inicio" aria-label="cinne, início"><span class="brand-mark" aria-hidden="true"></span><span>cinne</span></a>
+    <div><span>Curtas licenciados e fichas de obras fictícias</span><button class="text-button" id="credits-toggle" type="button" aria-haspopup="dialog">Fontes e licenças</button></div>
+  </footer>
+
+  <nav class="mobile-nav" aria-label="Navegação principal">
+    <a href="#inicio" data-nav="inicio" data-icon="home"><span>Início</span></a>
+    <a href="#explorar" data-nav="explorar" data-icon="grid"><span>Explorar</span></a>
+    <button type="button" data-open-search data-icon="search" aria-haspopup="dialog"><span>Buscar</span></button>
+    <a href="#lista" data-nav="lista" data-icon="bookmark"><span>Minha lista</span></a>
+  </nav>
+
+  <dialog id="search" class="search-dialog" aria-labelledby="search-title">
+    <header class="search-head">
+      <div class="search-toolbar search-content">
+        <h2 id="search-title" class="sr-only">Buscar no cinne</h2>
+        <div class="search-field">
+          <span class="search-icon" aria-hidden="true"></span>
+          <input id="query" type="search" autocomplete="off" placeholder="Títulos, gêneros ou histórias" aria-label="Buscar no catálogo" autofocus>
+        </div>
+        <button class="icon" data-close type="button" aria-label="Fechar busca"></button>
+      </div>
+    </header>
+    <div class="search-results search-content" id="search-results"></div>
+  </dialog>
+  <dialog id="player" class="player-dialog" aria-labelledby="player-title">
+    <div class="player-stage">
+      <video id="film" controls playsinline preload="metadata" aria-labelledby="player-title"></video>
+      <div class="player-heading">
+        <button class="btn player-back" data-close data-icon="arrow" type="button" autofocus>Voltar</button>
+        <h2 id="player-title"></h2>
+      </div>
+      <div class="player-controls" role="group" aria-label="Controles de reprodução" hidden>
+        <button class="icon player-play" id="player-play" type="button" aria-label="Reproduzir" aria-keyshortcuts="K"></button>
+        <div class="player-audio">
+          <button class="icon" id="player-mute" type="button" aria-label="Silenciar" aria-keyshortcuts="M"></button>
+          <div class="player-volume-popup" inert>
+            <div class="player-volume-options">
+              <input class="player-range" id="player-volume" type="range" min="0" max="1" value="1" step="0.05" aria-label="Volume">
+              <span class="player-device-volume" hidden>Volume pelo aparelho</span>
+            </div>
+          </div>
+        </div>
+        <div class="player-timeline">
+          <input class="player-range" id="player-seek" type="range" min="0" max="0" value="0" step="0.1" aria-label="Posição da reprodução" disabled>
+          <span class="player-time" aria-hidden="true"><span id="player-time">0:00</span><span class="player-time-total"> / <span id="player-duration">0:00</span></span></span>
+        </div>
+        <details class="player-settings">
+          <summary class="icon" data-icon="settings" aria-label="Opções de reprodução"></summary>
+          <div class="player-settings-panel">
+            <fieldset class="player-speed">
+              <legend>Velocidade</legend>
+              <div class="player-rate-options">
+                <button type="button" data-rate="0.75" aria-pressed="false">0,75×</button>
+                <button type="button" data-rate="1" aria-pressed="true">Normal</button>
+                <button type="button" data-rate="1.25" aria-pressed="false">1,25×</button>
+                <button type="button" data-rate="1.5" aria-pressed="false">1,5×</button>
+                <button type="button" data-rate="2" aria-pressed="false">2×</button>
+              </div>
+            </fieldset>
+            <div class="player-skip-options" role="group" aria-label="Pular trechos">
+              <button data-seek="-10" data-icon="rewind" type="button" aria-label="Voltar 10 segundos" disabled>Voltar 10 s</button>
+              <button data-seek="10" data-icon="forward" type="button" aria-label="Avançar 10 segundos" disabled>Avançar 10 s</button>
+            </div>
+          </div>
+        </details>
+        <button class="icon" id="player-fullscreen" type="button" aria-label="Tela cheia" aria-keyshortcuts="F" hidden></button>
+      </div>
+      <div class="player-error" hidden><p role="alert">O vídeo não pôde ser aberto.</p><button class="btn" type="button" id="retry-video">Tentar novamente</button></div>
+    </div>
+  </dialog>
+  <dialog id="credits" class="credits-dialog" aria-labelledby="credits-title">
+    <header class="credits-head"><h2 id="credits-title">Fontes e licenças</h2><button class="icon" data-close type="button" aria-label="Fechar créditos" autofocus></button></header>
+    <div id="credit-list"></div>
+  </dialog>
+  <div class="toast" id="toast" role="status"></div>
+</body>
+</html>
