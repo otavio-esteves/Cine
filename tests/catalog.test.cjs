@@ -4,7 +4,7 @@ const { resolve } = require('node:path');
 const { test } = require('node:test');
 const { runInNewContext } = require('node:vm');
 
-const root = resolve(__dirname,'..');
+const root = resolve(__dirname,'../references/prototipo');
 const titles = runInNewContext(readFileSync(resolve(root,'assets/catalog.js'),'utf8') + '\ntitles');
 
 test('o catálogo tem IDs únicos e as duas imagens de cada obra estão presentes', () => {

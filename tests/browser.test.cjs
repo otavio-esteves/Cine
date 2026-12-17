@@ -5,7 +5,7 @@ const { extname, resolve, sep } = require('node:path');
 const { after, before, test } = require('node:test');
 const { chromium } = require('playwright');
 
-const root = resolve(__dirname,'..');
+const root = resolve(__dirname,'../references/prototipo');
 const types = {
   '.html':'text/html; charset=utf-8',
   '.css':'text/css; charset=utf-8',
