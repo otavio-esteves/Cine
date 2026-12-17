@@ -9,7 +9,7 @@ const revision = env.CINE_EXPECTED_REVISION;
 assert.ok(baseURL, 'CINE_BASE_URL deve apontar explicitamente para o Nginx');
 const target = new URL(baseURL);
 assert.ok(['http:', 'https:'].includes(target.protocol) && !target.username && !target.password, 'URL base inválida');
-assert.match(revision ?? '', /^[0-9a-f]{40}$/, 'CINE_EXPECTED_REVISION inválida');
+assert.match(revision ?? '', /^(?:[0-9a-f]{40}|local-unverified)$/, 'CINE_EXPECTED_REVISION inválida');
 
 test('Nginx entrega uma resposta dinâmica do Laravel com a revisão e o marcador do banco', async () => {
     const api = await request.newContext({ baseURL });
@@ -47,7 +47,7 @@ test('Chromium abre o catálogo Blade e usa o CSS compilado pelo Vite', async ()
 test('Nginx recusa caminhos do protótipo e do código interno', async () => {
     const api = await request.newContext({ baseURL });
     try {
-        for (const path of ['/assets/catalog.js', '/assets/art/farol.webp', '/assets/filmes/spring.mp4', '/references/', '/.env', '/vendor/autoload.php', '/index.php']) {
+        for (const path of ['/assets/catalog.js', '/assets/art/farol.webp', '/assets/filmes/spring.mp4', '/references/', '/references/prototipo/index.html', '/references/prototipo/assets/catalog.js', '/references/prototipo/assets/cine.js', '/.env', '/vendor/autoload.php', '/index.php']) {
             const response = await api.get(path, { timeout: 10000, maxRedirects: 0 });
             assert.equal(response.status(), 404, path);
         }

@@ -13,7 +13,7 @@ unset APP_KEY APP_ENV
 }
 test_compose=("${compose[@]}" --profile test)
 if [[ $# == 0 ]]; then
-    "${test_compose[@]}" build php-test e2e
+    build_cine_images --profile test build php-test e2e
     "${test_compose[@]}" up -d --wait --wait-timeout 90 db-test
     "${test_compose[@]}" run --rm --no-deps php-test php artisan migrate --seed --force --no-interaction
     "${test_compose[@]}" run --rm --no-deps php-test composer test

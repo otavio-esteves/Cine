@@ -1,5 +1,5 @@
 x-app-build: &app-build
-  context: .
+  context: ${CINE_BUILD_CONTEXT:-.}
   target: app
   args:
     CINE_REVISION: ${CINE_REVISION:-local-unverified}
@@ -21,7 +21,7 @@ services:
   web:
     image: "${COMPOSE_PROJECT_NAME:-cine}-web:local"
     build:
-      context: .
+      context: ${CINE_BUILD_CONTEXT:-.}
       target: web
       args:
         CINE_REVISION: ${CINE_REVISION:-local-unverified}
@@ -120,13 +120,16 @@ services:
       SESSION_DRIVER: array
       CACHE_STORE: array
       QUEUE_CONNECTION: sync
+      CINE_VOD_ENABLED: "true"
+      CINE_VOD_KEY: synthetic-local-service-key-for-tests
+      CINE_VOD_EVENT_KEY: synthetic-local-callback-key-for-tests
     networks: [tests]
     mem_limit: 768m
   e2e:
     image: "${COMPOSE_PROJECT_NAME:-cine}-e2e:local"
     profiles: [test]
     build:
-      context: .
+      context: ${CINE_BUILD_CONTEXT:-.}
       target: e2e
     init: true
     shm_size: 256m

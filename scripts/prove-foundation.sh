@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+export CINE_REQUIRE_VERIFIED_BUILD=1
 source "$(dirname "${BASH_SOURCE[0]}")/local-compose.sh"
 
 # Somente os volumes do projeto efêmero criado por este script são removidos.

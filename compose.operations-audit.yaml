@@ -1,0 +1,25 @@
+services:
+  app:
+    environment:
+      CINE_TRUSTED_PROXIES: ${CINE_OPERATIONS_PROXY_IP:-}
+  web:
+    ports: !reset []
+  e2e:
+    networks: !override [edgeclient]
+  edge:
+    profiles: [operations]
+    image: "${COMPOSE_PROJECT_NAME}-web:local"
+    entrypoint: [nginx]
+    command: [-c, /audit-edge/edge.conf, -g, "daemon off;"]
+    volumes:
+      - ./docker/nginx/edge-audit.conf:/audit-edge/edge.conf:ro
+      - ${CINE_OPERATIONS_TLS_DIR:?Gere a identidade TLS local}:/audit-edge/tls:ro
+    networks: [front, edgeclient]
+    read_only: true
+    tmpfs: [/tmp:mode=1777]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 48m
+networks:
+  edgeclient:
+    internal: true

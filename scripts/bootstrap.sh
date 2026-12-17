@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-for dependency in git docker flock awk df; do
+for dependency in git docker flock awk df tar; do
     command -v "$dependency" >/dev/null || { printf 'Dependência ausente: %s\n' "$dependency" >&2; exit 1; }
 done
 source "$(dirname "${BASH_SOURCE[0]}")/local-compose.sh"
@@ -30,7 +30,7 @@ unset APP_KEY APP_ENV
     exit 1
 }
 "${compose[@]}" config --quiet
-"${compose[@]}" build app web
+build_cine_images build app web
 "${compose[@]}" up -d --wait --wait-timeout 120 db redis
 
 if ! "${compose[@]}" run --rm --no-deps --entrypoint sh app -c 'test -n "$APP_KEY"'; then

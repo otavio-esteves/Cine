@@ -1,6 +1,9 @@
 <?php
 
+use App\Http\Middleware\ContentSecurity;
 use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Request;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -8,6 +11,15 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
     )
-    ->withMiddleware()
+    ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->trustProxies(headers: Request::HEADER_X_FORWARDED_PROTO | Request::HEADER_X_FORWARDED_FOR);
+        $middleware->trustHosts(at: function (): array {
+            $host = parse_url((string) config('app.url'), PHP_URL_HOST);
+
+            return is_string($host) ? ['^'.preg_quote($host, '/').'$', '^127\\.0\\.0\\.1$'] : ['^127\\.0\\.0\\.1$'];
+        }, subdomains: false);
+        $middleware->web(append: [ContentSecurity::class]);
+        $middleware->validateCsrfTokens(except: ['webhooks/media/local', 'webhooks/media/gateway']);
+    })
     ->withExceptions()
     ->create();

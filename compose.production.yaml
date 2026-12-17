@@ -4,6 +4,8 @@ x-production-application: &production-application
 x-production-environment: &production-environment
   APP_ENV: production
   APP_URL: ${CINE_PUBLIC_URL:?Informe a URL pública HTTPS}
+  ASSET_URL: ${CINE_PUBLIC_URL:?Informe a URL pública HTTPS}
+  CINE_TRUSTED_PROXIES: ${CINE_TRUSTED_PROXIES:?Informe os IPs dos proxies TLS vistos pelo Nginx}
   APP_KEY: ${APP_KEY:?Informe a chave da aplicação}
   DB_HOST: ${DB_HOST:?Informe o PostgreSQL da produção}
   DB_DATABASE: ${DB_DATABASE:?Informe o banco da produção}
@@ -14,6 +16,11 @@ x-production-environment: &production-environment
   REDIS_HOST: tls://${REDIS_HOST:?Informe o host do Redis TLS sem o esquema}
   REDIS_PASSWORD: ${REDIS_PASSWORD:?Informe a credencial do Redis}
   SESSION_SECURE_COOKIE: "true"
+  CINE_VOD_ENABLED: ${CINE_VOD_ENABLED:-false}
+  CINE_VOD_GATEWAY_URL: ${CINE_VOD_GATEWAY_URL:-}
+  CINE_VOD_KEY: ${CINE_VOD_KEY:-}
+  CINE_VOD_EVENT_KEY: ${CINE_VOD_EVENT_KEY:-}
+  CINE_VOD_UPLOAD_MAX_BYTES: ${CINE_VOD_UPLOAD_MAX_BYTES:-8388608}
 
 services:
   app:

@@ -1,0 +1,83 @@
+<?php
+
+namespace App\Vod;
+
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+use RuntimeException;
+
+final class VodGateway
+{
+    public function enabled(): bool
+    {
+        return (app()->environment('local', 'testing') || (app()->environment('production') && $this->gatewayOrigin() !== null))
+            && filter_var(config('cine.vod_enabled'), FILTER_VALIDATE_BOOLEAN)
+            && strlen((string) config('cine.vod_key')) >= 32
+            && strlen((string) config('cine.vod_event_key')) >= 32
+            && config('cine.vod_key') !== config('cine.vod_event_key');
+    }
+
+    public function provider(): string
+    {
+        return app()->environment('production') ? 'gateway' : 'local';
+    }
+
+    public function supports(string $provider): bool
+    {
+        return $provider === $this->provider() || ($provider === 'audit' && app()->environment('local', 'testing'));
+    }
+
+    public function uploadLimit(): int
+    {
+        return $this->provider() === 'local' ? 8 * 1024 * 1024 : max(1, (int) config('cine.vod_upload_max_bytes'));
+    }
+
+    public function path(string $scope, string $id, int $expiration, ?string $file = null): string
+    {
+        abort_unless($this->enabled() && Str::isUuid($id), 503);
+        $signature = hash_hmac('sha256', "$scope|$id|$expiration", (string) config('cine.vod_key'));
+
+        return "/vod/$scope/$id/$expiration/$signature".($file === null ? '' : "/$file");
+    }
+
+    public function acceptsInternal(?string $key): bool
+    {
+        return $this->enabled() && $key !== null && hash_equals((string) config('cine.vod_key'), $key);
+    }
+
+    public function acceptsEvent(string $timestamp, string $signature, string $body): bool
+    {
+        return $this->enabled() && ctype_digit($timestamp) && abs(now()->timestamp - (int) $timestamp) <= 300
+            && hash_equals(hash_hmac('sha256', "$timestamp.$body", (string) config('cine.vod_event_key')), $signature);
+    }
+
+    /** @return array{state: string, sha256?: string} */
+    public function status(string $id): array
+    {
+        if (! $this->enabled() || ! Str::isUuid($id)) {
+            throw new RuntimeException('Provedor de vídeo indisponível.');
+        }
+        $origin = $this->provider() === 'local' ? 'http://vod:8099' : $this->gatewayOrigin();
+        $response = Http::withToken((string) config('cine.vod_key'))->withoutRedirecting()
+            ->connectTimeout(2)->timeout(4)->get("$origin/internal/status/$id");
+        $state = $response->throw()->json('state');
+        $hash = $response->json('sha256');
+        if ($state === 'processed' && is_string($hash) && preg_match('/^[0-9a-f]{64}$/D', $hash)) {
+            return ['state' => $state, 'sha256' => $hash];
+        }
+        if (in_array($state, ['waiting', 'processing', 'failed'], true)) {
+            return ['state' => $state];
+        }
+
+        throw new RuntimeException('Estado do provedor de vídeo inválido.');
+    }
+
+    private function gatewayOrigin(): ?string
+    {
+        $url = rtrim((string) config('cine.vod_gateway_url'), '/');
+        $parts = parse_url($url);
+
+        return filter_var($url, FILTER_VALIDATE_URL) && ($parts['scheme'] ?? null) === 'https'
+            && array_diff(array_keys($parts), ['scheme', 'host', 'port']) === [] ? $url : null;
+    }
+}

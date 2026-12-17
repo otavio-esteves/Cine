@@ -1,0 +1,80 @@
+<?php
+
+namespace App\Operations;
+
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+final class RestoreDecisions
+{
+    public const TYPES = [
+        'rights.revoked', 'identity.permissions_updated', 'title.published', 'title.withdrawn',
+        'episode.published', 'episode.withdrawn', 'season.withdrawn', 'season.published',
+        'identity.invite_consumed', 'identity.RecoveryCodeReplaced', 'identity.RecoveryCodesGenerated',
+        'identity.TwoFactorAuthenticationEnabled', 'identity.TwoFactorAuthenticationConfirmed', 'identity.TwoFactorAuthenticationDisabled',
+    ];
+
+    /** @param array{id: int, action: string, resource: string} $event */
+    public function apply(array $event): void
+    {
+        $resource = $event['resource'];
+        $action = $event['action'];
+        $numeric = str_starts_with($action, 'identity.') || str_starts_with($action, 'season.');
+        if (! in_array($action, self::TYPES, true) || $event['id'] < 1 || ($numeric ? ! ctype_digit($resource) : ! Str::isUuid($resource))) {
+            throw new \InvalidArgumentException('Decisão de recuperação inválida.');
+        }
+        DB::transaction(function () use ($event, $resource, $action): void {
+            $snapshot = DB::table('audit_events')->where('id', $event['id'])->first(['action', 'resource']);
+            if ($snapshot !== null) {
+                if ($snapshot->action !== $action || $snapshot->resource !== $resource) {
+                    throw new \InvalidArgumentException('O arquivo de decisões e a cópia do banco têm eventos incompatíveis.');
+                }
+
+                return;
+            }
+            $recorded = DB::table('restore_receipts')->insertOrIgnore(['event_id' => $event['id'], 'restored_at' => now()]);
+            if ($recorded !== 1) {
+                return;
+            }
+            match ($action) {
+                'rights.revoked' => DB::table('media_versions')->where('id', $resource)->update(['rights_state' => 'revoked']),
+                'identity.permissions_updated' => DB::table('users')->where('id', $resource)->update([
+                    'active' => false, 'session_version' => DB::raw('session_version + 1'), 'remember_token' => null,
+                ]),
+                'identity.RecoveryCodeReplaced', 'identity.RecoveryCodesGenerated',
+                'identity.TwoFactorAuthenticationEnabled', 'identity.TwoFactorAuthenticationConfirmed',
+                'identity.TwoFactorAuthenticationDisabled' => DB::table('users')->where('id', $resource)->update([
+                    'active' => false, 'session_version' => DB::raw('session_version + 1'), 'remember_token' => null,
+                    'two_factor_secret' => null, 'two_factor_recovery_codes' => null, 'two_factor_confirmed_at' => null,
+                ]),
+                'identity.invite_consumed' => DB::table('editorial_invites')->where('id', $resource)->whereNull('used_at')->update(['used_at' => now()]),
+                'title.published', 'title.withdrawn' => DB::table('titles')->where('id', $resource)->update([
+                    'withdrawn_at' => now(), 'revision' => DB::raw('revision + 1'),
+                ]),
+                'episode.published', 'episode.withdrawn' => DB::table('episodes')->where('id', $resource)->update([
+                    'withdrawn_at' => now(), 'revision' => DB::raw('revision + 1'),
+                ]),
+                'season.published', 'season.withdrawn' => $this->withdrawSeason($resource),
+            };
+        });
+    }
+
+    public function finish(): void
+    {
+        // Invites issued by releases before consumption was audited may have been used since the snapshot.
+        DB::table('editorial_invites')->whereNull('used_at')->where('expires_at', '>', now())->update(['expires_at' => now()]);
+
+        // Preserve the identity of restored decisions when the recovered database starts writing again.
+        DB::selectOne("SELECT setval(pg_get_serial_sequence('audit_events', 'id'), GREATEST(
+            (SELECT last_value FROM audit_events_id_seq),
+            COALESCE((SELECT MAX(event_id) FROM restore_receipts), 1)
+        ))");
+    }
+
+    private function withdrawSeason(string $id): void
+    {
+        DB::table('seasons')->where('id', $id)->update(['withdrawn_at' => now()]);
+        DB::table('episodes')->where('season_id', $id)->whereNotNull('published_at')->whereNull('withdrawn_at')
+            ->update(['withdrawn_at' => now(), 'revision' => DB::raw('revision + 1')]);
+    }
+}

@@ -44,6 +44,7 @@ COPY config ./config
 COPY database ./database
 COPY public/index.php ./public/index.php
 COPY resources/views ./resources/views
+COPY resources/fonts/*.txt ./resources/fonts/
 COPY routes ./routes
 COPY --from=assets /app/public/build ./public/build
 RUN printf '%s\n' "$CINE_REVISION" > REVISION \
@@ -62,6 +63,7 @@ FROM php-tools AS php-test
 COPY phpunit.xml phpstan.neon ./
 COPY tests/Pest.php tests/TestCase.php ./tests/
 COPY tests/Feature ./tests/Feature
+COPY tests/fixtures/catalog-cover.png ./cine-fixtures/catalog-cover.png
 RUN --mount=type=cache,target=/tmp/composer-cache composer install --no-interaction --no-progress --prefer-dist \
     && touch .env.testing \
     && mkdir -p vendor/pestphp/pest-plugin-mutate/.temp/pest-mutate-cache \

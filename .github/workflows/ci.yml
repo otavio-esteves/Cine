@@ -24,11 +24,10 @@ jobs:
         run: |
           set -euo pipefail
           git worktree add --detach "$RUNNER_TEMP/prototype" "$CINE_LEGACY_REVISION"
-          cd "$RUNNER_TEMP/prototype"
           npm ci
           npx playwright install --with-deps chromium
           {
-            printf 'Data: %s\nAmbiente: %s\nAlvo: servidor estático isolado em loopback\n' "$(date -u +%FT%TZ)" "$RUNNER_OS"
+            printf 'Data: %s\nAmbiente: %s\nAlvo: references/prototipo em servidor estático isolado\n' "$(date -u +%FT%TZ)" "$RUNNER_OS"
             git rev-parse HEAD
             node --version
             npm --version
@@ -36,6 +35,11 @@ jobs:
             npm run test:catalog
             npm run test:browser
           } | tee "$RUNNER_TEMP/prototype.log"
+      - name: Verificar procedência no inventário histórico
+        shell: bash
+        run: |
+          set -euo pipefail
+          CINE_INVENTORY_WORKTREE="$RUNNER_TEMP/prototype" node --test tests/inventory.test.mjs | tee -a "$RUNNER_TEMP/prototype.log"
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         if: always()
         with:
@@ -48,6 +52,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
@@ -68,11 +73,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          CINE_REVISION="$(git rev-parse HEAD)"
-          export CINE_REVISION
-          project=cine-ci-php
-          docker compose -p "$project" --env-file .env.example --profile test build php-test
-          docker run --rm --user www-data --entrypoint sh "$project-php-test:local" -ec '
+          export CINE_REQUIRE_VERIFIED_BUILD=1 CINE_ENV_FILE="$PWD/.env.example" COMPOSE_PROJECT_NAME=cine-ci-php
+          source scripts/local-compose.sh
+          build_cine_images --profile test build php-test
+          docker run --rm --user www-data --entrypoint sh "$COMPOSE_PROJECT_NAME-php-test:local" -ec '
             php --version
             php artisan --version
             composer lint
@@ -88,6 +92,7 @@ jobs:
           CINE_APP_DIGEST: "0000000000000000000000000000000000000000000000000000000000000000"
           CINE_WEB_DIGEST: "0000000000000000000000000000000000000000000000000000000000000000"
           CINE_PUBLIC_URL: https://cine.invalid
+          CINE_TRUSTED_PROXIES: 192.0.2.10
           DB_HOST: postgres.invalid
           DB_DATABASE: cine
           DB_USERNAME: cine
@@ -95,6 +100,11 @@ jobs:
           REDIS_HOST: redis.invalid
           REDIS_PASSWORD: placeholder-for-config-only
         run: docker compose -f compose.yaml -f compose.production.yaml config --quiet
+      - name: Auditar catálogo, mídia local e recuperação
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/audit-local.sh 2>&1 | tee "$RUNNER_TEMP/milestones.log"
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         if: always()
         with:
@@ -102,3 +112,4 @@ jobs:
           path: |
             ${{ runner.temp }}/foundation.log
             ${{ runner.temp }}/php-quality.log
+            ${{ runner.temp }}/milestones.log

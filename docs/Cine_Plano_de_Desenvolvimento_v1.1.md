@@ -6,7 +6,7 @@
 
 O Cine disponibilizará filmes e séries autorais ou licenciados em uma aplicação web de vídeo sob demanda. O público poderá explorar o catálogo e assistir sem cadastro. A equipe editorial controlará a ingestão, a revisão, a publicação e a retirada de cada obra.
 
-**Próxima ação — abrir CINE-001.** Preservar o protótipo, inventariar o acervo e levantar o ambiente Docker. A primeira entrega termina quando outra pessoa conseguir reproduzir o ambiente e verificar qual aplicação foi testada. A publicação externa depende das evidências de M4.
+**Acompanhamento da implementação.** A [fundação CINE-001](cine-001.md) registra o ambiente inicial. A [auditoria M1 a M4](auditoria-m1-m4.md) reúne o trabalho local e os aceites pendentes antes da publicação externa.
 
 Esta edição consolida os 12 achados da auditoria de 17/12/2026. Os comportamentos, arquivos, comandos e metas descritos a seguir são especificações de trabalho. O estado observado do protótipo está delimitado na seção 2. O plano usa M0 a M6 para os marcos, RF para requisitos funcionais, A para achados, T para testes e ADR para registros de decisão arquitetural. Nenhum marco foi declarado concluído nesta revisão.
 

@@ -21,5 +21,9 @@
   },
   "engines": {
     "node": ">=24.0.0 <25"
+  },
+  "dependencies": {
+    "@alpinejs/csp": "3.17.6",
+    "hls.js": "1.7.5"
   }
 }

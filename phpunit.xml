@@ -12,5 +12,8 @@
         <env name="SESSION_DRIVER" value="array"/>
         <env name="CACHE_STORE" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
+        <env name="CINE_VOD_ENABLED" value="true"/>
+        <env name="CINE_VOD_KEY" value="synthetic-local-service-key-for-tests"/>
+        <env name="CINE_VOD_EVENT_KEY" value="synthetic-local-callback-key-for-tests"/>
     </php>
 </phpunit>

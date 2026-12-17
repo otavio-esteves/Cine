@@ -15,8 +15,11 @@ assert.ok(worktree, 'Informe o caminho de um worktree isolado do protótipo.');
 const git = (...args) => execFileSync('git', ['-C', worktree, ...args], { encoding: 'utf8' });
 const revision = git('rev-parse', 'HEAD').trim();
 assert.equal(git('status', '--porcelain', '--untracked-files=no'), '', 'Use uma cópia limpa da revisão a inventariar.');
-const files = git('ls-tree', '-r', '--name-only', '-z', revision).split('\0').filter(Boolean);
-const read = path => readFileSync(resolve(worktree, path));
+const tracked = git('ls-tree', '-r', '--name-only', '-z', revision).split('\0').filter(Boolean);
+const prototype = tracked.includes('references/prototipo/assets/catalog.js') ? 'references/prototipo/' : '';
+const files = tracked.map(path => prototype && path.startsWith(prototype) ? path.slice(prototype.length) : path);
+const sourcePath = path => path.startsWith('assets/') ? prototype + path : path;
+const read = path => readFileSync(resolve(worktree, sourcePath(path)));
 const parse = source => Array.from(runInNewContext(`${source}\ntitles`, {}, { timeout: 1000 }));
 const previous = new Map(parse(git('show', `${baseline}:assets/catalog.js`)).map(title => [title.id, title]));
 const current = new Map();
@@ -33,26 +36,28 @@ const titles = parse(read('assets/catalog.js').toString('utf8')).map(title => {
     assert.ok(['filmes', 'series'].includes(title.type));
     current.set(title.id, title);
 
-    const licence = title.video
-        ? `CC BY ${title.license}`
-        : title.artSourceStatus === 'unverified' ? null : 'Licença Unsplash';
     const source = title.source ?? null;
     const credit = title.credit ?? null;
-    const evidence = `assets/catalog.js#${title.id}`;
+    const evidence = `${sourcePath('assets/catalog.js')}#${title.id}`;
+    const artSource = title.video || title.artSourceStatus === 'unverified' ? null : source;
+    const artLicence = artSource?.startsWith('https://unsplash.com/photos/') ? 'Licença Unsplash' : null;
+    const artCredit = artSource === null ? null : credit;
+    const artEvidence = artSource || title.artSourceStatus === 'unverified' ? evidence : null;
     for (const [suffix, purpose] of [['', 'background'], ['-poster', 'poster'], ['-hero', 'highlight-art']]) {
         const path = `assets/art/${title.id}${suffix}.webp`;
         if (suffix !== '-hero' || files.includes(path)) {
             assert.ok(files.includes(path), `Arte ausente: ${path}`);
-            record(path, title, purpose, source, licence, credit, evidence);
+            record(path, title, purpose, artSource, artLicence, artCredit, artEvidence);
         }
     }
     if (title.video) {
-        record(title.video, title, 'main-video', source, licence, credit, evidence);
+        const videoLicence = title.license ? `CC BY ${title.license}` : null;
+        record(title.video, title, 'main-video', source, videoLicence, credit, evidence);
         record(title.captions, title, 'captions', title.captionSource ?? null,
             title.captionSource ? 'CC BY-SA 4.0 (adaptação)' : null, title.captionCredit ?? null, 'README.md');
     }
     if (title.id === 'spring' && files.includes('assets/filmes/spring-destaque.mp4')) {
-        record('assets/filmes/spring-destaque.mp4', title, 'highlight-video', source, licence, credit, 'assets/cine.js#destaque');
+        record('assets/filmes/spring-destaque.mp4', title, 'highlight-video', null, null, null, `${sourcePath('assets/cine.js')}#destaque`);
     }
 
     return {
@@ -71,7 +76,7 @@ for (const path of files.filter(path => path.startsWith('assets/fonts/'))) {
     const evidence = inter ? 'assets/fonts/inter-OFL.txt' : 'assets/fonts/barlowcondensed-OFL.txt';
     const credit = read(evidence).toString('utf8').split('\n')[0];
     const source = inter ? 'https://github.com/rsms/inter' : 'https://github.com/jpt/barlow';
-    record(path, null, path.endsWith('.txt') ? 'font-licence' : 'font', source, 'SIL OFL 1.1', credit, evidence);
+    record(path, null, path.endsWith('.txt') ? 'font-licence' : 'font', source, 'SIL OFL 1.1', credit, sourcePath(evidence));
 }
 
 const media = files.filter(path => /^(assets\/(?:art|filmes|fonts|legendas)\/|references\/)|^assets\/icon\.png$/.test(path))
@@ -82,7 +87,7 @@ const media = files.filter(path => /^(assets\/(?:art|filmes|fonts|legendas)\/|re
             source: null, licenceClaim: null, credit: null, evidenceRef: null,
         };
         return {
-            path,
+            path: sourcePath(path),
             version: `legacy:${revision}`,
             sha256: createHash('sha256').update(read(path)).digest('hex'),
             ...metadata,

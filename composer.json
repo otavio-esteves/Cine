@@ -4,6 +4,7 @@
     "description": "Catálogo de vídeo sob demanda do Cine.",
     "require": {
         "php": "~8.4.0",
+        "laravel/fortify": "^1.40",
         "laravel/framework": "^13.48"
     },
     "require-dev": {

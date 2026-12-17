@@ -1,0 +1,30 @@
+x-vod-environment: &vod-environment
+  CINE_VOD_ENABLED: "true"
+  CINE_VOD_KEY: ${CINE_VOD_KEY:?Chave local da auditoria}
+  CINE_VOD_EVENT_KEY: ${CINE_VOD_EVENT_KEY:?Chave local dos callbacks}
+services:
+  app:
+    environment:
+      <<: *vod-environment
+      CINE_AUDIT_CATALOG: "true"
+      CINE_AUDIT_PASSWORD: ${CINE_AUDIT_PASSWORD:?Senha efêmera da auditoria}
+  scheduler:
+    environment: *vod-environment
+  web:
+    volumes:
+      - ./docker/nginx/vod-audit.conf:/etc/nginx/cine-local/vod.conf:ro
+  vod:
+    image: "${COMPOSE_PROJECT_NAME}-vod:audit"
+    pull_policy: never
+    build:
+      context: ./docker/vod
+    environment: *vod-environment
+    networks: [front]
+    init: true
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    tmpfs: ["/tmp:mode=1777,size=64m"]
+    mem_limit: 256m
+    pids_limit: 64
+    cpus: 1
