@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict';
+import { env } from 'node:process';
+import { test } from 'node:test';
+import { chromium } from 'playwright';
+
+test('reproduz episódio com legenda a partir do banco e dos originais restaurados', { timeout: 45000 }, async () => {
+    const browser = await chromium.launch();
+    try {
+        const page = await browser.newPage({ baseURL: env.CINE_CATALOG_AUDIT_URL });
+        const blocked = await page.request.get('/watch/estacao-das-orquideas');
+        assert.equal(blocked.status(), 404);
+        await page.goto('/watch/relogio-de-papel/episodes/10000000-0000-4000-8000-000000000003');
+        await page.getByRole('button', { name: 'Carregar reprodução' }).click();
+        const video = page.locator('video');
+        await page.waitForFunction(() => globalThis.document.querySelector('video').readyState >= 2);
+        await video.evaluate(element => element.play());
+        await page.waitForFunction(() => globalThis.document.querySelector('video').currentTime > 0.2);
+        const trackResponse = page.waitForResponse(response => /\/captions\/[^/]+\/pt-BR\.vtt/.test(response.url()));
+        await page.getByRole('button', { name: 'Legendas' }).click();
+        assert.equal((await trackResponse).status(), 200);
+        await page.waitForFunction(() => globalThis.document.querySelector('video').textTracks[0]?.cues?.length > 0);
+    } finally {
+        await browser.close();
+    }
+});

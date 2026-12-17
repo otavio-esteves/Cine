@@ -22,8 +22,16 @@ for replay in 1 2; do
         -v "$audit_dir/decisions.jsonl:/app/audit/decisions.jsonl:ro" app php artisan cine:restore-decisions /app/audit/decisions.jsonl
 done
 "${audit_compose[@]}" run --rm --no-deps -e DB_DATABASE=cine_restore -e CINE_RESTORE_MODE=true app php artisan cine:audit-restored
+"${audit_compose[@]}" up -d --no-deps --force-recreate vod
+"${gpg_audit[@]}" --decrypt "$audit_dir/original.gpg" |
+    "${audit_compose[@]}" exec -T vod python3 service.py restore-original "$film_version" "$original_hash"
+"${gpg_audit[@]}" --decrypt "$audit_dir/episode.gpg" |
+    "${audit_compose[@]}" exec -T vod python3 service.py restore-original "$episode_version" "$episode_hash"
+DB_DATABASE=cine_restore "${audit_compose[@]}" up -d --no-deps --wait --wait-timeout 90 app
+"${audit_compose[@]}" run --rm --no-deps -e CINE_CATALOG_AUDIT_URL=http://web:8080 e2e node --test tests/integration/restored.test.mjs
 printf 'Restauração sintética: %s s. Intervalo entre cópia e recuperação solicitada: %s s.\n' \
     "$((SECONDS - restore_start))" "$((restore_start - backup_time))"
+"${audit_compose[@]}" up -d --no-deps --wait --wait-timeout 90 app
 
 export CINE_OPERATIONS_TLS_DIR="$audit_dir/tls"
 mkdir -m 755 "$CINE_OPERATIONS_TLS_DIR"
@@ -39,12 +47,14 @@ CINE_OPERATIONS_PROXY_IP=$(docker inspect --format "{{(index .NetworkSettings.Ne
 "${operations_compose[@]}" up -d --wait --wait-timeout 90 app web
 web_id=$("${operations_compose[@]}" ps -q web)
 [[ $(docker inspect --format '{{len .HostConfig.PortBindings}}' "$web_id") == 0 ]]
+performance_status=0
 "${operations_compose[@]}" run --rm --no-deps -v "$CINE_OPERATIONS_TLS_DIR/cert.pem:/app/audit/cert.pem:ro" \
     -e NODE_EXTRA_CA_CERTS=/app/audit/cert.pem -e CINE_OPERATIONS_URL=https://edge:8443 \
-    e2e node --test tests/integration/operations.test.mjs
+    e2e node --test tests/integration/operations.test.mjs || performance_status=$?
 logs=$("${operations_compose[@]}" logs --no-color --no-log-prefix web)
 [[ $logs == *'"route":"search"'* && $logs != *'cine-audit-sensitive-query'* ]]
 printf 'O log registrou a rota de busca e omitiu a consulta.\n'
 source "$root/scripts/audit-rollback.sh"
 "${operations_compose[@]}" stop edge
 "${operations_compose[@]}" rm -f edge
+return "$performance_status"

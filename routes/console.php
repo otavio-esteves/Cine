@@ -61,8 +61,7 @@ Artisan::command('cine:reconcile-vod', function () {
 Schedule::command('cine:reconcile-vod')->everyMinute()->withoutOverlapping(5)->when(fn () => app(VodGateway::class)->enabled());
 
 Artisan::command('cine:access-decisions', function () {
-    foreach (DB::table('audit_events')->whereIn('action', RestoreDecisions::TYPES)
-        ->select(['id', 'action', 'resource'])->orderBy('id')->cursor() as $event) {
+    foreach (app(RestoreDecisions::class)->export() as $event) {
         $this->output->writeln(json_encode($event, JSON_THROW_ON_ERROR), OutputInterface::OUTPUT_RAW);
     }
 

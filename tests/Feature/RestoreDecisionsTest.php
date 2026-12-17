@@ -24,6 +24,9 @@ it('reaplica decisões ausentes mesmo com ID anterior a eventos presentes na có
     $this->get('/title/relogio-de-papel')->assertOk();
     $this->get('/title/estacao-das-orquideas')->assertNotFound();
     expect(DB::table('restore_receipts')->where('event_id', $earlier)->count())->toBe(1);
+    expect($restore->export()->keyBy('id')->get($earlier))->toMatchObject([
+        'action' => 'rights.revoked', 'resource' => AuditCatalogSeeder::VIDEO,
+    ]);
 });
 
 it('invalida convites e credenciais de recuperação anteriores', function () {

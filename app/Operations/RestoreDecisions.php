@@ -3,12 +3,13 @@
 namespace App\Operations;
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\LazyCollection;
 use Illuminate\Support\Str;
 
 final class RestoreDecisions
 {
     public const TYPES = [
-        'rights.revoked', 'identity.permissions_updated', 'title.published', 'title.withdrawn',
+        'rights.revoked', 'captions.revoked', 'identity.permissions_updated', 'title.published', 'title.withdrawn',
         'episode.published', 'episode.withdrawn', 'season.withdrawn', 'season.published',
         'identity.invite_consumed', 'identity.RecoveryCodeReplaced', 'identity.RecoveryCodesGenerated',
         'identity.TwoFactorAuthenticationEnabled', 'identity.TwoFactorAuthenticationConfirmed', 'identity.TwoFactorAuthenticationDisabled',
@@ -32,12 +33,23 @@ final class RestoreDecisions
 
                 return;
             }
-            $recorded = DB::table('restore_receipts')->insertOrIgnore(['event_id' => $event['id'], 'restored_at' => now()]);
+            $recorded = DB::table('restore_receipts')->insertOrIgnore([
+                'event_id' => $event['id'], 'restored_at' => now(), 'action' => $action, 'resource' => $resource,
+            ]);
             if ($recorded !== 1) {
+                $existing = DB::table('restore_receipts')->where('event_id', $event['id']);
+                $receipt = (clone $existing)->lockForUpdate()->first();
+                if ($receipt?->action === null && $receipt?->resource === null) {
+                    $existing->update(['action' => $action, 'resource' => $resource]);
+                } elseif ($receipt->action !== $action || $receipt->resource !== $resource) {
+                    throw new \InvalidArgumentException('O arquivo contém uma decisão incompatível com o registro de restauração.');
+                }
+
                 return;
             }
             match ($action) {
                 'rights.revoked' => DB::table('media_versions')->where('id', $resource)->update(['rights_state' => 'revoked']),
+                'captions.revoked' => DB::table('caption_tracks')->where('version_id', $resource)->update(['revoked_at' => now()]),
                 'identity.permissions_updated' => DB::table('users')->where('id', $resource)->update([
                     'active' => false, 'session_version' => DB::raw('session_version + 1'), 'remember_token' => null,
                 ]),
@@ -57,6 +69,19 @@ final class RestoreDecisions
                 'season.published', 'season.withdrawn' => $this->withdrawSeason($resource),
             };
         });
+    }
+
+    /** @return LazyCollection<int, \stdClass> */
+    public function export(): LazyCollection
+    {
+        $receipts = DB::table('restore_receipts');
+        if ((clone $receipts)->where(fn ($query) => $query->whereNull('action')->orWhereNull('resource'))->exists()) {
+            throw new \RuntimeException('Reaplique os arquivos originais de decisões para completar a recuperação antes de exportar.');
+        }
+
+        return DB::table('audit_events')->whereIn('action', self::TYPES)->select(['id', 'action', 'resource'])
+            ->unionAll($receipts->select(['event_id as id', 'action', 'resource']))
+            ->orderBy('id')->cursor();
     }
 
     public function finish(): void
