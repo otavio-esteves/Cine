@@ -32,7 +32,7 @@ it('exige MFA e papel mesmo nas rotas enviadas diretamente', function () {
     $this->actingAs($publisher)->withSession(['identity.version' => 1])
         ->post("/admin/titles/{$title}/withdraw", ['revision' => 1])->assertRedirect('/admin/security');
     $editor = editorialUser(['editor']);
-    $this->actingAs($editor)->withSession(['identity.version' => 1])
+    $this->actingAs($editor)->withSession(['identity.version' => 1, 'identity.mfa' => [$editor->id, 1]])
         ->post("/admin/titles/{$title}/withdraw", ['revision' => 1])->assertForbidden();
     $this->withSession(['identity.version' => 0])->get('/admin')->assertRedirect('/login');
 });
@@ -43,6 +43,7 @@ it('exige o segundo fator no login e consome código de recuperação uma vez', 
     $this->assertGuest();
     $this->post('/two-factor-challenge', ['recovery_code' => 'codigo-de-recuperacao-sintetico'])->assertRedirect('/admin');
     $this->assertAuthenticatedAs($user);
+    $this->get('/admin')->assertOk();
     expect($user->fresh()->recoveryCodes())->not->toContain('codigo-de-recuperacao-sintetico');
     $this->post('/logout')->assertRedirect();
     $this->assertGuest();
@@ -56,11 +57,11 @@ it('bloqueia substituição sem revisão, detecta revisão desatualizada e efeti
         'id' => $replacement, 'title_id' => $title, 'kind' => 'video', 'provider' => 'local', 'source_ref' => 'original-pendente',
     ]);
     $publisher = editorialUser(['publisher']);
-    $this->actingAs($publisher)->withSession(['identity.version' => 1])
+    $this->actingAs($publisher)->withSession(['identity.version' => 1, 'identity.mfa' => [$publisher->id, 1]])
         ->post("/admin/titles/{$title}/publish", ['revision' => 1, 'art' => AuditCatalogSeeder::ART, 'video' => $replacement])->assertUnprocessable();
     $this->post("/admin/titles/{$title}/withdraw", ['revision' => 2])->assertConflict();
     $rights = editorialUser(['rights']);
-    $this->actingAs($rights)->withSession(['identity.version' => 1])
+    $this->actingAs($rights)->withSession(['identity.version' => 1, 'identity.mfa' => [$rights->id, 1]])
         ->post("/admin/titles/{$title}/media/".AuditCatalogSeeder::VIDEO.'/revoke', ['reason' => 'Auditoria local'])->assertRedirect();
     $this->get('/title/estacao-das-orquideas')->assertNotFound();
     $this->get('/title/relogio-de-papel')->assertOk();
@@ -75,7 +76,7 @@ it('entrega somente a arte armazenada e selecionada enquanto vigente', function 
     $title = AuditCatalogSeeder::FILM;
     $admin = editorialUser(['editor', 'reviewer', 'rights', 'publisher']);
     $file = base_path('cine-fixtures/catalog-cover.png');
-    $this->actingAs($admin)->withSession(['identity.version' => 1])->post("/admin/titles/$title/media", [
+    $this->actingAs($admin)->withSession(['identity.version' => 1, 'identity.mfa' => [$admin->id, 1]])->post("/admin/titles/$title/media", [
         'kind' => 'art', 'source_ref' => 'Registro do original', 'image' => new UploadedFile($file, 'capa.png', test: true),
     ])->assertRedirect();
     $version = DB::table('media_versions')->where('source_ref', 'Registro do original')->value('id');

@@ -19,6 +19,7 @@ use Laravel\Fortify\Events\RecoveryCodesGenerated;
 use Laravel\Fortify\Events\TwoFactorAuthenticationConfirmed;
 use Laravel\Fortify\Events\TwoFactorAuthenticationDisabled;
 use Laravel\Fortify\Events\TwoFactorAuthenticationEnabled;
+use Laravel\Fortify\Events\ValidTwoFactorAuthenticationCodeProvided;
 use Laravel\Fortify\Fortify;
 
 final class FortifyServiceProvider extends ServiceProvider
@@ -45,11 +46,17 @@ final class FortifyServiceProvider extends ServiceProvider
                 request()->session()->put('identity.version', $event->user->session_version);
             }
         });
+        Event::listen(ValidTwoFactorAuthenticationCodeProvided::class, function (ValidTwoFactorAuthenticationCodeProvided $event): void {
+            request()->session()->put('identity.mfa', [$event->user->id, $event->user->session_version]);
+        });
         foreach ([RecoveryCodeReplaced::class, RecoveryCodesGenerated::class, TwoFactorAuthenticationEnabled::class,
             TwoFactorAuthenticationConfirmed::class, TwoFactorAuthenticationDisabled::class] as $event) {
             Event::listen($event, function ($change): void {
                 $user = $change->user;
                 if ($user instanceof User) {
+                    if ($change instanceof TwoFactorAuthenticationConfirmed || $change instanceof TwoFactorAuthenticationDisabled) {
+                        User::query()->whereKey($user->id)->increment('session_version', 1, ['remember_token' => Str::random(60)]);
+                    }
                     Audit::record($user->id, 'identity.'.class_basename($change), (string) $user->id);
                 }
             });

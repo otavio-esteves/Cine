@@ -8,7 +8,7 @@
             <button>Ativar segundo fator</button>
         </form>
     @elseif (!auth()->user()->two_factor_confirmed_at)
-        <p>Cadastre esta chave no seu aplicativo autenticador.</p>
+        <p>Cadastre esta chave no seu aplicativo autenticador. Depois de confirmar, entre novamente com o segundo fator.</p>
         <p><code>{{ decrypt(auth()->user()->two_factor_secret) }}</code></p>
         <form method="post" action="{{ url('/user/confirmed-two-factor-authentication') }}" class="editor-form">
             @csrf <label>Código do autenticador <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label>
