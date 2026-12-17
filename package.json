@@ -1,15 +1,25 @@
 {
-  "name": "cinne",
+  "name": "cine",
   "private": true,
+  "type": "module",
   "scripts": {
-    "test": "node --test",
+    "test": "node --test tests/catalog.test.cjs tests/browser.test.cjs",
     "test:catalog": "node --test tests/catalog.test.cjs",
-    "test:browser": "node --test tests/browser.test.cjs"
+    "test:browser": "node --test tests/browser.test.cjs",
+    "test:highlights": "node --test tests/highlights.test.mjs",
+    "test:integrated": "node --test tests/integration/http.test.mjs",
+    "build": "vite build",
+    "dev": "vite --host 0.0.0.0 --strictPort",
+    "lint": "eslint resources scripts tests vite.config.js"
   },
   "devDependencies": {
-    "playwright": "1.62.1"
+    "@eslint/js": "10.0.1",
+    "eslint": "10.17.0",
+    "laravel-vite-plugin": "3.2.1",
+    "playwright": "1.62.1",
+    "vite": "8.4.4"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=24.0.0 <25"
   }
 }

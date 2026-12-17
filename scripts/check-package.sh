@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/local-compose.sh"
+
+for service in app web; do
+    container_id=$("${compose[@]}" ps -q "$service")
+    [[ -n $container_id ]]
+    image_id=$(docker container inspect "$container_id" --format '{{.Image}}')
+    printf '%s · %s\n' "$service" "$image_id"
+    [[ $(docker container inspect "$container_id" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}') == "$CINE_REVISION" ]]
+
+    "${compose[@]}" exec -T "$service" sh -ec '
+        for path in .env .git assets docs references tests node_modules index.html; do
+            test ! -e "/app/$path" || { printf "Arquivo indevido: %s\n" "$path" >&2; exit 1; }
+        done
+        test -z "$(find /app \( -iname "*.mp4" -o -iname "*.vtt" -o -iname "*.webp" -o -name "catalog.js" \) -print)"
+        cd /app/public
+        find . -type f | sort
+        test -z "$(find . -type l -print)"
+    ' | awk '
+        /^\.\/index\.php$/ || /^\.\/build\/manifest\.json$/ || /^\.\/build\/assets\/app-[[:alnum:]_-]+\.css$/ { print; next }
+        { print "Arquivo público fora da lista: " $0 > "/dev/stderr"; invalid=1 }
+        END { exit invalid || NR == 0 }
+    '
+done
+
+for service in app web; do
+    "${compose[@]}" exec -T "$service" sh -c 'cd /app/public && sha256sum build/assets/* build/manifest.json'
+done | sort | uniq -c | awk '
+    $1 != 2 { invalid=1 }
+    { print }
+    END { exit invalid || NR < 2 }
+'

@@ -1,0 +1,25 @@
+:root {
+    color-scheme: dark;
+    font-family: system-ui, sans-serif;
+    color: #f5f4f1;
+    background: #111113;
+}
+
+body { margin: 0; }
+
+.site-header {
+    border-bottom: 1px solid #33333a;
+    padding: 1.5rem clamp(1.5rem, 6vw, 6rem);
+}
+
+.site-header a {
+    color: #f2c75a;
+    font-size: 1.5rem;
+    font-weight: 800;
+    text-decoration: none;
+}
+
+main { padding: 3rem clamp(1.5rem, 6vw, 6rem); }
+
+h1 { margin-block: 0 0.5rem; }
+p { color: #c2c0c8; }

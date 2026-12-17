@@ -1,0 +1,36 @@
+x-production-application: &production-application
+  image: "${CINE_APP_REPOSITORY:?Informe o repositório OCI da aplicação}@sha256:${CINE_APP_DIGEST:?Informe o digest verificado da aplicação}"
+
+x-production-environment: &production-environment
+  APP_ENV: production
+  APP_URL: ${CINE_PUBLIC_URL:?Informe a URL pública HTTPS}
+  APP_KEY: ${APP_KEY:?Informe a chave da aplicação}
+  DB_HOST: ${DB_HOST:?Informe o PostgreSQL da produção}
+  DB_DATABASE: ${DB_DATABASE:?Informe o banco da produção}
+  DB_USERNAME: ${DB_USERNAME:?Informe o usuário do banco}
+  DB_PASSWORD: ${DB_PASSWORD:?Informe a credencial do banco}
+  DB_SSLMODE: verify-full
+  DB_SSLROOTCERT: /etc/ssl/certs/ca-certificates.crt
+  REDIS_HOST: tls://${REDIS_HOST:?Informe o host do Redis TLS sem o esquema}
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?Informe a credencial do Redis}
+  SESSION_SECURE_COOKIE: "true"
+
+services:
+  app:
+    <<: *production-application
+    environment: *production-environment
+  worker:
+    <<: *production-application
+    environment: *production-environment
+  scheduler:
+    <<: *production-application
+    environment: *production-environment
+  web:
+    image: "${CINE_WEB_REPOSITORY:?Informe o repositório OCI do Nginx}@sha256:${CINE_WEB_DIGEST:?Informe o digest verificado do Nginx}"
+    ports:
+      - "127.0.0.1:${CINE_ORIGIN_PORT:-8080}:8080"
+
+# PostgreSQL e Redis gerenciados requerem saída pela rede do host.
+networks:
+  data:
+    internal: false

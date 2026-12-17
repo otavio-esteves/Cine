@@ -1,0 +1,20 @@
+[
+  {
+    "id": "fixture-estacao",
+    "slug": "estacao-das-orquideas",
+    "name": "Estação das Orquídeas",
+    "type": "film",
+    "year": 2026,
+    "categories": [{"slug": "ficcao", "name": "Ficção"}],
+    "art": {"url": "/fixtures/catalog-cover.png", "alt": "Faixas coloridas diagonais"}
+  },
+  {
+    "id": "fixture-relogio",
+    "slug": "relogio-de-papel",
+    "name": "Relógio de Papel",
+    "type": "series",
+    "year": 2026,
+    "categories": [{"slug": "drama", "name": "Drama"}],
+    "art": {"url": "/fixtures/catalog-cover.png", "alt": "Faixas coloridas diagonais"}
+  }
+]

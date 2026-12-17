@@ -1,0 +1,86 @@
+x-app-settings: &app-settings
+  image: cine-local-app
+  init: true
+  read_only: true
+  tmpfs:
+    - /tmp:mode=1777
+    - /app/storage/framework/views:uid=33,gid=33,mode=0750
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  restart: unless-stopped
+  logging: &logs
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+  environment: &app-env
+    APP_ENV: ${APP_ENV:-production}
+    APP_KEY: ${APP_KEY:-}
+    APP_URL: ${APP_URL:-http://localhost}
+    APP_DEBUG: "false"
+    APP_LOCALE: pt_BR
+    LOG_CHANNEL: stderr
+    DB_CONNECTION: pgsql
+    DB_HOST: ${DB_HOST:-db}
+    DB_PORT: ${DB_PORT:-5432}
+    DB_DATABASE: ${DB_DATABASE:-cine}
+    DB_USERNAME: ${DB_USERNAME:-cine}
+    DB_PASSWORD: ${DB_PASSWORD:-}
+    DB_SSLMODE: ${DB_SSLMODE:-prefer}
+    REDIS_HOST: ${REDIS_HOST:-redis}
+    REDIS_PORT: ${REDIS_PORT:-6379}
+    REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    CACHE_STORE: redis
+    SESSION_DRIVER: redis
+    SESSION_SECURE_COOKIE: ${SESSION_SECURE_COOKIE:-true}
+    QUEUE_CONNECTION: redis
+    REDIS_QUEUE_RETRY_AFTER: "90"
+  networks: [data]
+  healthcheck: &readiness
+    test: [CMD, php, artisan, cine:ready]
+    interval: 10s
+    timeout: 5s
+    retries: 6
+    start_period: 5s
+
+services:
+  app:
+    <<: *app-settings
+    networks: [front, data]
+    mem_limit: 512m
+    healthcheck:
+      <<: *readiness
+      test: [CMD-SHELL, 'php -r ''exit(@fsockopen("127.0.0.1", 9000) === false ? 1 : 0);'' && php artisan cine:ready']
+  web:
+    image: cine-local-web
+    read_only: true
+    tmpfs: [/tmp:mode=1777]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    restart: unless-stopped
+    mem_limit: 96m
+    logging: *logs
+    networks: [front]
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, 'http://127.0.0.1:8080/up']
+      interval: 5s
+      timeout: 4s
+      retries: 10
+  worker:
+    <<: *app-settings
+    command: [php, artisan, 'queue:work', '--timeout=60', '--memory=128', '--tries=3', '--backoff=10', '--max-time=3600']
+    stop_grace_period: 75s
+    mem_limit: 256m
+  scheduler:
+    <<: *app-settings
+    command: [php, artisan, 'schedule:work']
+    stop_grace_period: 75s
+    mem_limit: 256m
+
+networks:
+  front:
+  data:
+    internal: true

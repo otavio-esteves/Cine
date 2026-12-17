@@ -1,0 +1,104 @@
+name: Cine CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  prototype:
+    name: Protótipo histórico
+    runs-on: ubuntu-24.04
+    env:
+      CINE_LEGACY_REVISION: 1d8e9e53948234285c36dba0a474981ac51f54c1
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24.24.0
+      - name: Executar a referência estática isolada
+        shell: bash
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/prototype" "$CINE_LEGACY_REVISION"
+          cd "$RUNNER_TEMP/prototype"
+          npm ci
+          npx playwright install --with-deps chromium
+          {
+            printf 'Data: %s\nAmbiente: %s\nAlvo: servidor estático isolado em loopback\n' "$(date -u +%FT%TZ)" "$RUNNER_OS"
+            git rev-parse HEAD
+            node --version
+            npm --version
+            npx playwright --version
+            npm run test:catalog
+            npm run test:browser
+          } | tee "$RUNNER_TEMP/prototype.log"
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        if: always()
+        with:
+          name: prototype-results
+          path: ${{ runner.temp }}/prototype.log
+
+  integrated:
+    name: Laravel, Nginx e PostgreSQL
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24.24.0
+      - name: Analisar JavaScript e compilar CSS
+        run: |
+          npm ci
+          npm run lint
+          npm audit
+          npm run test:highlights
+          npm run build
+      - name: Provar instalação, regressão e controle negativo
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/prove-foundation.sh 2>&1 | tee "$RUNNER_TEMP/foundation.log"
+      - name: Analisar PHP e dependências
+        shell: bash
+        run: |
+          set -euo pipefail
+          CINE_REVISION="$(git rev-parse HEAD)"
+          export CINE_REVISION
+          project=cine-ci-php
+          docker compose -p "$project" --env-file .env.example --profile test build php-test
+          docker run --rm --user www-data --entrypoint sh "$project-php-test:local" -ec '
+            php --version
+            php artisan --version
+            composer lint
+            composer analyse
+            composer audit --locked
+            composer licenses --format=json
+          ' 2>&1 | tee "$RUNNER_TEMP/php-quality.log"
+      - name: Validar composição de produção com valores de teste
+        env:
+          APP_KEY: placeholder-for-config-only
+          CINE_APP_REPOSITORY: registry.invalid/cine/app
+          CINE_WEB_REPOSITORY: registry.invalid/cine/web
+          CINE_APP_DIGEST: "0000000000000000000000000000000000000000000000000000000000000000"
+          CINE_WEB_DIGEST: "0000000000000000000000000000000000000000000000000000000000000000"
+          CINE_PUBLIC_URL: https://cine.invalid
+          DB_HOST: postgres.invalid
+          DB_DATABASE: cine
+          DB_USERNAME: cine
+          DB_PASSWORD: placeholder-for-config-only
+          REDIS_HOST: redis.invalid
+          REDIS_PASSWORD: placeholder-for-config-only
+        run: docker compose -f compose.yaml -f compose.production.yaml config --quiet
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        if: always()
+        with:
+          name: integrated-results
+          path: |
+            ${{ runner.temp }}/foundation.log
+            ${{ runner.temp }}/php-quality.log

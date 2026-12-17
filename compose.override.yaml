@@ -1,0 +1,142 @@
+x-app-build: &app-build
+  context: .
+  target: app
+  args:
+    CINE_REVISION: ${CINE_REVISION:-local-unverified}
+
+x-local-application: &local-application
+  DB_HOST: db
+  DB_PORT: "5432"
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  REDIS_PASSWORD: ""
+
+x-local-dependencies: &local-dependencies
+  db:
+    condition: service_healthy
+  redis:
+    condition: service_healthy
+
+services:
+  web:
+    image: "${COMPOSE_PROJECT_NAME:-cine}-web:local"
+    build:
+      context: .
+      target: web
+      args:
+        CINE_REVISION: ${CINE_REVISION:-local-unverified}
+    ports:
+      - "127.0.0.1:${CINE_PORT:-8090}:8080"
+  app:
+    environment: *local-application
+    image: "${COMPOSE_PROJECT_NAME:-cine}-app:local"
+    build: *app-build
+    depends_on: *local-dependencies
+    volumes:
+      - ./public:/app/vite-local:ro
+  worker:
+    environment: *local-application
+    image: "${COMPOSE_PROJECT_NAME:-cine}-app:local"
+    depends_on:
+      app:
+        condition: service_healthy
+  scheduler:
+    environment: *local-application
+    image: "${COMPOSE_PROJECT_NAME:-cine}-app:local"
+    depends_on:
+      app:
+        condition: service_healthy
+  db:
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:-cine}
+      POSTGRES_USER: ${DB_USERNAME:-cine}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-}
+    volumes: [db:/var/lib/postgresql]
+    networks: [data]
+    mem_limit: 512m
+    healthcheck: &postgres-health
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    command: [redis-server, --appendonly, "yes", --maxmemory, 96mb, --maxmemory-policy, noeviction]
+    volumes: [redis:/data]
+    networks: [data]
+    mem_limit: 192m
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  assets:
+    image: "${COMPOSE_PROJECT_NAME:-cine}-assets:local"
+    profiles: [dev]
+    init: true
+    build:
+      context: .
+      target: node-deps
+    user: "${CINE_UID:-1000}:${CINE_GID:-1000}"
+    volumes:
+      - ./resources:/app/resources:ro
+      - ./public:/app/public
+      - ./vite.config.js:/app/vite.config.js:ro
+    ports:
+      - "127.0.0.1:${CINE_VITE_PORT:-5173}:5173"
+    environment:
+      APP_URL: ${APP_URL:-http://127.0.0.1:8090}
+      CINE_VITE_ORIGIN: "http://127.0.0.1:${CINE_VITE_PORT:-5173}"
+      CINE_VITE_CACHE: /tmp/cine-vite
+    command: [./node_modules/.bin/vite, --host, 0.0.0.0, --strictPort, --configLoader, native]
+    mem_limit: 512m
+  db-test:
+    image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    profiles: [test]
+    environment:
+      PGDATA: /var/lib/postgresql/18/test
+      POSTGRES_DB: cine_test
+      POSTGRES_USER: cine_test
+      POSTGRES_PASSWORD: disposable
+    tmpfs: [/var/lib/postgresql]
+    networks: [tests]
+    mem_limit: 384m
+    healthcheck: *postgres-health
+  php-test:
+    image: "${COMPOSE_PROJECT_NAME:-cine}-php-test:local"
+    profiles: [test]
+    build:
+      <<: *app-build
+      target: php-test
+    environment:
+      APP_ENV: testing
+      APP_KEY: ${APP_KEY:-}
+      DB_CONNECTION: pgsql
+      DB_HOST: db-test
+      DB_DATABASE: cine_test
+      DB_USERNAME: cine_test
+      DB_PASSWORD: disposable
+      SESSION_DRIVER: array
+      CACHE_STORE: array
+      QUEUE_CONNECTION: sync
+    networks: [tests]
+    mem_limit: 768m
+  e2e:
+    image: "${COMPOSE_PROJECT_NAME:-cine}-e2e:local"
+    profiles: [test]
+    build:
+      context: .
+      target: e2e
+    init: true
+    shm_size: 256m
+    mem_limit: 768m
+    networks: [front]
+
+volumes:
+  db:
+  redis:
+
+networks:
+  tests:
+    internal: true
