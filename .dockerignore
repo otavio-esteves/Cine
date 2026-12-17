@@ -31,6 +31,7 @@
 !docker/nginx/default.conf
 !docker/php/
 !docker/php/php.ini
+!docker/php/www-cine.conf
 !tests/
 !tests/Pest.php
 !tests/TestCase.php

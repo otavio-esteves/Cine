@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import console from 'node:console';
+import { createConnection } from 'node:net';
 import { performance } from 'node:perf_hooks';
 import { env } from 'node:process';
 import { test } from 'node:test';
@@ -16,8 +17,14 @@ test('ingresso TLS isolado, métricas e tempo de resposta local', { timeout: 300
     assert.equal(asset.status, 200);
     assert.match(asset.headers.get('cache-control'), /immutable/);
     await fetch(new URL('/search?q=cine-audit-sensitive-query', base));
-    for (const direct of ['http://web:8080/', 'http://app:9000/']) {
-        await assert.rejects(fetch(direct, { signal: AbortSignal.timeout(1500) }));
+    for (const [host, port] of [['web', 8080], ['app', 9000]]) {
+        const connected = await new Promise(resolve => {
+            const socket = createConnection({ host, port, timeout: 1500 });
+            socket.once('connect', () => { socket.destroy(); resolve(true); });
+            socket.once('error', () => resolve(false));
+            socket.once('timeout', () => { socket.destroy(); resolve(false); });
+        });
+        assert.equal(connected, false, `Conexão direta com ${host}:${port}`);
     }
 
     const records = await Promise.all(Array.from({ length: 5 }, async () => {

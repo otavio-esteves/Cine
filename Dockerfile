@@ -32,6 +32,8 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends libpq5 \
     && rm -rf /tmp/pear /var/lib/apt/lists/*
 COPY docker/php/php.ini /usr/local/etc/php/conf.d/cine.ini
+COPY docker/php/www-cine.conf /usr/local/etc/php-fpm.d/zz-cine.conf
+ENV CINE_FPM_MAX_CHILDREN=8
 WORKDIR /app
 
 FROM php-runtime AS php-source

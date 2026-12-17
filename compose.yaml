@@ -46,6 +46,9 @@ x-app-settings: &app-settings
 services:
   app:
     <<: *app-settings
+    environment:
+      <<: *app-env
+      CINE_FPM_MAX_CHILDREN: ${CINE_FPM_MAX_CHILDREN:-8}
     networks: [front, data]
     mem_limit: 512m
     healthcheck:
