@@ -3,6 +3,7 @@
 const icons = {
   play: '<path d="M7 4.5v15L20 12z" fill="currentColor" stroke="none"/>',
   pause: '<path d="M9 5v14m6-14v14" stroke-width="3"/>',
+  captions: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 10H8a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1h2m7-4h-2a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1h2"/>',
   rewind: '<path d="M8 7H4V3m.4 4A8 8 0 1 1 4 17"/><text x="12" y="15.5" font-size="8" font-weight="700" text-anchor="middle" fill="currentColor" stroke="none">10</text>',
   forward: '<path d="M16 7h4V3m-.4 4A8 8 0 1 0 20 17"/><text x="12" y="15.5" font-size="8" font-weight="700" text-anchor="middle" fill="currentColor" stroke="none">10</text>',
   volume: '<path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6m2.5-8.5a7.5 7.5 0 0 1 0 11"/>',
@@ -34,7 +35,9 @@ const $ = selector => document.querySelector(selector);
 const hero = $('#hero');
 const heroArt = $('.hero-art');
 const heroCopy = $('.hero-copy');
+const heroMotion = $('.hero-motion');
 const heroOptions = $('.hero-options');
+const heroRotation = $('#hero-rotation');
 const heroSelection = $('.hero-selection');
 const catalog = $('#catalog');
 const search = $('#search');
@@ -45,6 +48,7 @@ const query = $('#query');
 const video = $('#film');
 const playerError = $('.player-error');
 const playerStage = $('.player-stage');
+const playerHeading = $('.player-heading');
 const playerControls = $('.player-controls');
 const playerPlay = $('#player-play');
 const playerSeek = $('#player-seek');
@@ -54,6 +58,7 @@ const playerAudio = $('.player-audio');
 const playerVolumePopup = $('.player-volume-popup');
 const playerMute = $('#player-mute');
 const playerVolume = $('#player-volume');
+const playerCaptions = $('#player-captions');
 const playerSettings = $('.player-settings');
 const playerSettingsToggle = playerSettings.querySelector('summary');
 const playerFullscreen = $('#player-fullscreen');
@@ -61,9 +66,11 @@ const skipButtons = playerControls.querySelectorAll('[data-seek]');
 const speedButtons = playerSettings.querySelectorAll('[data-rate]');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const mobileLayout = matchMedia('(max-width: 650px)');
+const touchPlayer = matchMedia('(hover: none)');
 const pageSize = 36;
 const shelfBatch = 20;
 const searchSuggestionLimit = 12;
+const playerIdleDelay = 3000;
 const byId = new Map(titles.map(item => [item.id, item]));
 const featured = ['spring', 'charge', 'wing-it', 'farol'].map(id => byId.get(id));
 const fullFilms = titles.filter(item => item.video);
@@ -109,6 +116,9 @@ let current;
 let lastWrite = 0;
 let heroMotionTimer;
 let playerAudioTimer;
+let playerIdleTimer;
+let playerKeyboardActive = false;
+let captionsEnabled = read('captions', false) === true;
 
 const inProgress = item => item.video && progress[item.id]?.time >= 2 && !progress[item.id]?.finished;
 const watchLabel = item => inProgress(item) ? 'Continuar assistindo' : 'Assistir agora';
@@ -132,24 +142,41 @@ function watchButton(item) {
   return `<button class="btn primary" type="button" data-watch="${item.id}">${icon('play')}<span data-watch-label>${watchLabel(item)}</span></button>`;
 }
 
-heroArt.innerHTML = featured.map((item,index) => `<img src="${imageURL(item,'hero')}" data-id="${item.id}" alt="" fetchpriority="${index === 0 ? 'high' : 'low'}">`).join('');
-heroArt.insertAdjacentHTML('beforeend','<video class="hero-motion" muted loop playsinline preload="none" tabindex="-1"></video>');
-const heroMotion = heroArt.querySelector('video');
 heroMotion.muted = true;
 heroMotion.addEventListener('playing', () => heroMotion.classList.toggle('is-active', hero.dataset.feature === 'spring' && hero.dataset.paused !== 'true'));
-heroOptions.innerHTML = featured.map((item,index) => `<button class="hero-choice" type="button" data-slide="${index}" aria-label="Mostrar ${item.name}"></button>`).join('');
+
+function showHeroArt(item) {
+  let image = heroArt.querySelector(`img[data-id="${item.id}"]`);
+  if (!image) {
+    image = document.createElement('img');
+    image.dataset.id = item.id;
+    image.alt = '';
+    image.fetchPriority = slide === 0 ? 'high' : 'auto';
+    image.addEventListener('load', () => {
+      if (hero.dataset.feature === item.id) showHeroArt(item);
+    }, {once:true});
+    image.src = imageURL(item,'hero');
+    heroArt.prepend(image);
+  }
+  if (image.naturalWidth) {
+    for (const art of heroArt.querySelectorAll('img')) art.classList.toggle('is-active', art === image);
+  }
+}
 
 function renderHero() {
   const item = featured[slide];
+  if (!heroOptions.children.length) {
+    heroOptions.innerHTML = featured.map((entry,index) => `<button class="hero-choice" type="button" data-slide="${index}" aria-label="Mostrar ${entry.name}"></button>`).join('');
+  }
   hero.dataset.feature = item.id;
-  for (const image of heroArt.querySelectorAll('img')) image.classList.toggle('is-active', image.dataset.id === item.id);
+  showHeroArt(item);
   for (const button of heroOptions.children) {
     if (Number(button.dataset.slide) === slide) button.setAttribute('aria-current', 'true');
     else button.removeAttribute('aria-current');
   }
   const heroTitle = item.hero ? `<span>${item.hero[0]}</span> <strong>${item.hero[1]}</strong>` : item.name;
   heroCopy.innerHTML = `<p class="eyebrow">${icon('film')}${item.video ? 'Curta completo · Blender Studio' : '<span>Seleção <span class="brand-name">cinne</span></span>'}</p>
-    <h1>${heroTitle}</h1>
+    <h1 id="hero-heading" tabindex="-1">${heroTitle}</h1>
     ${metadata(item)}<p class="summary">${item.desc}</p>
     <div class="actions">${item.video ? watchButton(item) : ''}<a class="btn${item.video ? '' : ' primary'}" href="${titlePath(item)}" data-detail="${item.id}">${icon('info')}Detalhes</a>${saveButton(item)}</div>`;
   updateRotation();
@@ -194,6 +221,12 @@ function chooseSlide(index, focus = false) {
 function updateRotation() {
   hero.dataset.rotate = String(rotationEnabled && !reducedMotion.matches);
   hero.dataset.paused = String(document.hidden || hero.hidden || !heroInView || Boolean($('dialog[open]')));
+  heroRotation.hidden = reducedMotion.matches;
+  const label = rotationEnabled ? 'Pausar destaques' : 'Retomar destaques';
+  if (heroRotation.getAttribute('aria-label') !== label) {
+    heroRotation.setAttribute('aria-label',label);
+    heroRotation.innerHTML = icon(rotationEnabled ? 'pause' : 'play');
+  }
   updateHeroMotion();
 }
 
@@ -222,15 +255,15 @@ function shelf(id, label, items, options = {}) {
   if (!items.length) return '';
   const cardOptions = { ...options, shelfCard:true };
   shelfSupply.set(id, {items,options:cardOptions});
-  const cards = items.slice(0,shelfBatch).map((item,index) => card(item, cardOptions, index)).join('');
+  const cards = options.defer ? '' : items.slice(0,shelfBatch).map((item,index) => card(item, cardOptions, index)).join('');
   return `<section class="shelf" id="${id}" aria-labelledby="${id}-title">
     <div class="shelf-head"><h2 id="${id}-title">${label}</h2>
-      ${options.href ? `<a class="shelf-link" href="${options.href}">Ver tudo <span class="sr-only">em ${label}</span>${icon('right')}</a>` : ''}<div class="shelf-controls">
+      ${options.href ? `<a class="shelf-link" href="${options.href}">Ver tudo <span class="sr-only">em ${label}</span>${icon('right')}</a>` : ''}<div class="shelf-controls"${options.defer ? ' hidden' : ''}>
         <button class="icon" type="button" data-scroll="-1" aria-label="Voltar na seção ${label}" disabled>${icon('left')}</button>
         <button class="icon next" type="button" data-scroll="1" aria-label="Avançar na seção ${label}">${icon('right')}</button>
       </div>
     </div>
-    <div class="track${options.poster ? ' posters' : ''}">${cards}</div>
+    <div class="track${options.poster ? ' posters' : ''}${options.defer ? ' track-pending' : ''}">${cards}</div>
   </section>`;
 }
 
@@ -279,7 +312,7 @@ function collectionGrid() {
 }
 
 function updateArrows(track) {
-  if (!track.clientWidth) return;
+  if (!track.clientWidth || !track.firstElementChild) return;
   const controls = track.closest('.shelf').querySelector('.shelf-controls');
   const limit = track.scrollWidth - track.clientWidth;
   controls.hidden = limit < 4;
@@ -295,6 +328,19 @@ function extendTrack(track, distance = track.clientWidth) {
   track.insertAdjacentHTML('beforeend',source.items.slice(count,count+shelfBatch).map((item,index) => card(item,source.options,count+index)).join(''));
 }
 
+function hydrateTrack(track) {
+  if (!track.classList.contains('track-pending')) return;
+  deferredTracks.unobserve(track);
+  track.classList.remove('track-pending');
+  extendTrack(track,Infinity);
+  updateArrows(track);
+}
+
+const deferredTracks = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (entry.isIntersecting && entry.target.isConnected) hydrateTrack(entry.target);
+  }
+}, {rootMargin:'400px 0px'});
 const trackResize = new ResizeObserver(entries => entries.forEach(entry => updateArrows(entry.target)));
 const shelfReveal = new IntersectionObserver(entries => {
   for (const entry of entries) {
@@ -305,9 +351,15 @@ const shelfReveal = new IntersectionObserver(entries => {
 }, {threshold:.14});
 function bindTracks(root) {
   for (const track of root.querySelectorAll('.track')) {
+    const section = track.closest('.shelf');
+    if (track.classList.contains('track-pending')) {
+      deferredTracks.observe(track);
+      section.querySelector('.shelf-link')?.addEventListener('focus',() => hydrateTrack(track),{once:true});
+    }
     trackResize.observe(track);
-    shelfReveal.observe(track.closest('.shelf'));
+    shelfReveal.observe(section);
     track.addEventListener('scroll', () => {
+      if (track.classList.contains('track-pending')) return;
       extendTrack(track);
       updateArrows(track);
     }, {passive:true});
@@ -317,6 +369,7 @@ function bindTracks(root) {
 
 function unbindTracks(root) {
   for (const track of root.querySelectorAll('.track')) {
+    deferredTracks.unobserve(track);
     shelfReveal.unobserve(track.closest('.shelf'));
     trackResize.unobserve(track);
   }
@@ -337,9 +390,9 @@ function renderHome() {
   const newTitles = leadWith(newPicks,editorialTitles.filter(item => item.year === browseYear));
   const studio = leadWith(studioPicks,editorialTitles.filter(item => item.tag === 'Original cinne' || (item.year < browseYear && item.year >= 2025)));
   const themed = collections.filter(entry => entry.id !== 'curtas').map((entry,index) =>
-    shelf(entry.id,entry.name,mixedCollection(entry),{poster:index % 2 === 1,href:collectionLink(entry)}));
+    shelf(entry.id,entry.name,mixedCollection(entry),{poster:index % 2 === 1,href:collectionLink(entry),defer:true}));
   const genres = genreShelves.map(([genre,label],index) => shelf(`genero-${index}`,label,
-    editorialTitles.filter(item => item.genre === genre),{poster:index % 3 !== 0,href:`#explorar?${new URLSearchParams({genero:genre})}`}));
+    editorialTitles.filter(item => item.genre === genre),{poster:index % 3 !== 0,href:`#explorar?${new URLSearchParams({genero:genre})}`,defer:true}));
   catalog.innerHTML = `<div class="front-shelves">
       <div id="resume-slot">${resumeShelf()}</div>
       ${shelf('new', 'Destaques do catálogo', newTitles, {href:'#explorar',eager:true})}
@@ -348,7 +401,7 @@ function renderHome() {
     ${collectionGrid()}
     <div id="recommendations-slot">${recommendationShelf()}</div>
     ${themed.slice(0,2).join('')}
-    ${shelf('studio', 'Seleção cinne', studio, {poster:true,href:'#explorar'})}
+    ${shelf('studio', 'Seleção cinne', studio, {poster:true,href:'#explorar',defer:true})}
     ${themed.slice(2).join('')}${genres.join('')}
     <div class="catalog-end"><a class="btn" href="#explorar">Ver Mais ${icon('right')}</a></div>`;
   bindTracks(catalog);
@@ -491,18 +544,28 @@ function rememberPage(trigger) {
   if (!shownPath) return;
   const root = activeTitle ? titlePage : catalog;
   const focus = search.open ? searchOpener : trigger || document.activeElement;
+  const focusInPage = root.contains(focus) ? focus : null;
   const rails = new Map([...root.querySelectorAll('.track')].map(track => [track.closest('.shelf').id,track.scrollLeft]));
   pageStates.set(shownPath,{
     top:window.scrollY,rails,filterGenre,filterSort,visibleCount,
-    focus,focusTitle:root.contains(focus) ? focus.dataset.detail : null,
+    focus,
+    focusShelf:focusInPage?.closest('.shelf')?.id,
+    focusTitle:focusInPage?.dataset.detail,
+    focusHref:focusInPage?.getAttribute('href'),
     searchTerm:search.open ? query.value : null,
     searchResult:search.open ? trigger?.dataset.detail : null
   });
 }
 
+function routeHeading() {
+  return $(activeTitle ? '#title-heading' : view === 'inicio' ? '#hero-heading' : '#browse-title');
+}
+
 function restorePage(root,state) {
   for (const track of root.querySelectorAll('.track')) {
-    const offset = state.rails.get(track.closest('.shelf').id) || 0;
+    const id = track.closest('.shelf').id;
+    const offset = state.rails.get(id) || 0;
+    if (offset || id === state.focusShelf) hydrateTrack(track);
     while (offset > track.scrollWidth-track.clientWidth) {
       const previous = track.children.length;
       extendTrack(track,Infinity);
@@ -512,7 +575,14 @@ function restorePage(root,state) {
     updateArrows(track);
   }
   window.scrollTo({top:state.top,behavior:'instant'});
-  const focus = state.focus?.isConnected ? state.focus : state.focusTitle && root.querySelector(`[data-detail="${state.focusTitle}"]`);
+  const scope = state.focusShelf ? root.querySelector(`#${CSS.escape(state.focusShelf)}`) || root : root;
+  let focus = state.focus;
+  if (!focus?.isConnected || !focus.getClientRects().length || focus === document.body) {
+    if (state.focusTitle) focus = scope.querySelector(`[data-detail="${CSS.escape(state.focusTitle)}"]`);
+    else if (state.focusHref) focus = scope.querySelector(`a[href="${CSS.escape(state.focusHref)}"]`);
+    else focus = null;
+    focus ||= routeHeading();
+  }
   focus?.focus({preventScroll:true});
   if (state.searchTerm !== null) {
     openSearch(focus || $('#search-toggle'),state.searchTerm);
@@ -523,6 +593,7 @@ function restorePage(root,state) {
 function navigate(path, trigger) {
   if (path === shownPath) {
     window.scrollTo({top:0,behavior:reducedMotion.matches ? 'instant' : 'smooth'});
+    routeHeading()?.focus({preventScroll:true});
     return;
   }
   history.pushState({cineFrom:shownPath},'',`#${path}`);
@@ -550,7 +621,7 @@ function route({restore = false,trigger} = {}) {
     if (state) restorePage(titlePage,state);
     else {
       window.scrollTo({top:0,behavior:'instant'});
-      if (!firstVisit) $('#title-heading').focus({preventScroll:true});
+      if (!firstVisit) routeHeading().focus({preventScroll:true});
     }
     updateHeader();
     updateRotation();
@@ -576,6 +647,7 @@ function route({restore = false,trigger} = {}) {
   filterSort = state?.filterSort ?? (params.get('ordem') === 'recent' ? 'recent' : 'selection');
   visibleCount = state?.visibleCount ?? pageSize;
   hero.hidden = view !== 'inicio';
+  if (!hero.hidden && !heroCopy.firstElementChild) renderHero();
   catalog.hidden = false;
   catalog.classList.toggle('home',view === 'inicio');
   for (const link of document.querySelectorAll('[data-nav]')) {
@@ -591,7 +663,10 @@ function route({restore = false,trigger} = {}) {
     gridObserver.observe($('#browse-results .browse-more'));
   }
   if (state) restorePage(catalog,state);
-  else if (!firstVisit) window.scrollTo({top:0,behavior:'instant'});
+  else if (!firstVisit) {
+    window.scrollTo({top:0,behavior:'instant'});
+    routeHeading().focus({preventScroll:true});
+  }
   updateHeader();
   updateRotation();
 }
@@ -727,6 +802,30 @@ function syncPlayerPlayback() {
   playerPlay.disabled = Boolean(video.error);
 }
 
+function playerChromeHasFocus() {
+  return playerControls.contains(document.activeElement) || playerHeading.contains(document.activeElement);
+}
+
+function hidePlayerChrome() {
+  if (!player.open || video.paused || video.ended || video.error) return;
+  if (playerKeyboardActive && playerChromeHasFocus()) return;
+  if (playerControls.matches(':active')) {
+    showPlayerChrome();
+    return;
+  }
+  if (playerChromeHasFocus()) playerStage.focus({preventScroll:true});
+  playerSettings.open = false;
+  closePlayerAudio();
+  playerStage.classList.add('is-idle');
+}
+
+function showPlayerChrome() {
+  if (!player.open) return;
+  playerStage.classList.remove('is-idle');
+  clearTimeout(playerIdleTimer);
+  if (!video.paused && !video.ended && !video.error) playerIdleTimer = setTimeout(hidePlayerChrome,playerIdleDelay);
+}
+
 function toggleFilmPlayback() {
   if (!current || playerPlay.disabled) return;
   if (!video.paused && !video.ended) video.pause();
@@ -770,6 +869,20 @@ function syncPlayerSpeed() {
   for (const button of speedButtons) button.setAttribute('aria-pressed',String(Number(button.dataset.rate) === video.playbackRate));
 }
 
+function syncPlayerCaptions() {
+  const captions = video.querySelector('track');
+  playerCaptions.hidden = !captions;
+  playerCaptions.setAttribute('aria-pressed',String(Boolean(captions && captionsEnabled)));
+  if (captions) captions.track.mode = captionsEnabled ? 'showing' : 'disabled';
+}
+
+function togglePlayerCaptions() {
+  if (playerCaptions.hidden) return;
+  captionsEnabled = !captionsEnabled;
+  write('captions',captionsEnabled);
+  syncPlayerCaptions();
+}
+
 function syncPlayerFullscreen() {
   const active = document.fullscreenElement === playerStage || video.webkitDisplayingFullscreen;
   playerFullscreen.hidden = !document.fullscreenEnabled && !video.webkitSupportsFullscreen;
@@ -803,9 +916,20 @@ function startFilm(item) {
   current = item;
   lastWrite = 0;
   $('#player-title').textContent = item.name;
+  playerKeyboardActive = false;
   closePlayerAudio();
   playerSettings.open = false;
+  if (item.captions) {
+    const track = document.createElement('track');
+    track.kind = 'captions';
+    track.srclang = 'pt-BR';
+    track.label = 'Português (Brasil)';
+    track.src = item.captions;
+    video.append(track);
+  }
+  syncPlayerCaptions();
   player.showModal();
+  showPlayerChrome();
   updateRotation();
   loadFilm();
 }
@@ -814,8 +938,10 @@ function finishFilm() {
   if (!current) return;
   if (document.fullscreenElement === playerStage) document.exitFullscreen().catch(() => {});
   saveProgress();
+  clearTimeout(playerIdleTimer);
   video.pause();
   video.removeAttribute('src');
+  video.querySelector('track')?.remove();
   video.load();
   const label = watchLabel(current);
   for (const button of document.querySelectorAll(`[data-watch="${current.id}"]`)) {
@@ -851,9 +977,13 @@ function openCredits() {
   const content = $('#credit-list');
   if (!content.children.length) {
     const attribution = fullFilms.map(item => `<li><strong>${item.name}</strong> · ${item.credit}, direção de ${item.director} · <a href="${item.source}" target="_blank" rel="noopener">Fonte original</a> · <a href="https://creativecommons.org/licenses/by/${item.license}/" target="_blank" rel="noopener">CC BY ${item.license}</a></li>`).join('');
+    const captionCredits = fullFilms.filter(item => item.captionSource).map(item => `<li><strong>${escapeHTML(item.name)}</strong> · ${escapeHTML(item.captionCredit)} · <a href="${escapeHTML(item.captionSource)}" target="_blank" rel="noopener">Faixa original</a></li>`).join('');
     const photos = titles.filter(item => item.credit && !item.video).map(item => `<li><strong>${item.name}</strong> · <a href="${escapeHTML(item.source)}" target="_blank" rel="noopener">Foto</a> de <a href="${escapeHTML(item.author || item.source)}" target="_blank" rel="noopener">${escapeHTML(item.credit)}</a>, Unsplash</li>`).join('');
-    content.innerHTML = `<h3>Curtas completos</h3><p>Vídeos convertidos para MP4. Capas recortadas de fotogramas dos próprios filmes. O destaque em movimento é um trecho sem áudio de Spring.</p><ul>${attribution}</ul>
-      <details><summary>Fotografias do catálogo</summary><p>Imagens recortadas e redimensionadas sob a <a href="https://unsplash.com/license" target="_blank" rel="noopener">licença do Unsplash</a>. As sete primeiras obras usam as artes que já faziam parte do cinne.</p><ul>${photos}</ul></details>`;
+    const legacy = titles.filter(item => item.artSourceStatus === 'unverified').map(item => `<li>${escapeHTML(item.name)}</li>`).join('');
+    content.innerHTML = `<h3>Curtas completos</h3><p>Vídeos convertidos para MP4, com legendas descritivas em português. Capas recortadas de fotogramas dos próprios filmes. O destaque em movimento é um trecho sem áudio de Spring.</p><ul>${attribution}</ul>
+      <details><summary>Legendas adaptadas</summary><p>Adaptações para o português de faixas do Wikimedia Commons. <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>.</p><ul>${captionCredits}</ul></details>
+      <details><summary>Fotografias do catálogo</summary><p>Imagens recortadas e redimensionadas sob a <a href="https://unsplash.com/license" target="_blank" rel="noopener">licença do Unsplash</a>.</p><ul>${photos}</ul></details>
+      <details><summary>Artes legadas</summary><p>Autoria e fonte ainda não verificadas no histórico do projeto.</p><ul>${legacy}</ul></details>`;
   }
   credits.showModal();
   updateRotation();
@@ -939,6 +1069,10 @@ for (const dialog of [search,player,credits]) {
 for (const button of heroSelection.querySelectorAll('[data-step]')) {
   button.addEventListener('click', () => chooseSlide(slide + Number(button.dataset.step)));
 }
+heroRotation.addEventListener('click', () => {
+  rotationEnabled = !rotationEnabled;
+  updateRotation();
+});
 heroOptions.addEventListener('animationend', event => {
   if (event.animationName === 'timer' && event.target.hasAttribute('aria-current')) selectSlide(slide + 1);
 });
@@ -968,7 +1102,26 @@ mobileLayout.addEventListener('change', updateRotation);
 document.addEventListener('visibilitychange',updateRotation);
 
 playerPlay.addEventListener('click',toggleFilmPlayback);
-video.addEventListener('click',toggleFilmPlayback);
+video.addEventListener('click',event => {
+  if (event.pointerType === 'touch' || (!event.pointerType && touchPlayer.matches)) {
+    if (playerStage.classList.contains('is-idle')) showPlayerChrome();
+    else hidePlayerChrome();
+  } else {
+    showPlayerChrome();
+    toggleFilmPlayback();
+  }
+});
+playerStage.addEventListener('pointermove',event => {
+  if (event.pointerType !== 'touch') showPlayerChrome();
+});
+playerStage.addEventListener('pointerdown',event => {
+  playerKeyboardActive = false;
+  if (event.pointerType !== 'touch' || event.target !== video) showPlayerChrome();
+});
+player.addEventListener('focusin',() => {
+  if (playerChromeHasFocus()) showPlayerChrome();
+});
+playerCaptions.addEventListener('click',togglePlayerCaptions);
 playerSeek.addEventListener('input',() => seekFilm(Number(playerSeek.value)));
 for (const button of skipButtons) {
   button.addEventListener('click',() => seekFilm(video.currentTime + Number(button.dataset.seek)));
@@ -1008,9 +1161,12 @@ player.addEventListener('click',event => {
 });
 playerFullscreen.addEventListener('click',togglePlayerFullscreen);
 document.addEventListener('fullscreenchange',syncPlayerFullscreen);
+document.addEventListener('fullscreenchange',showPlayerChrome);
 video.addEventListener('webkitbeginfullscreen',syncPlayerFullscreen);
 video.addEventListener('webkitendfullscreen',syncPlayerFullscreen);
 player.addEventListener('keydown',event => {
+  playerKeyboardActive = true;
+  showPlayerChrome();
   const audioOpen = playerAudio.classList.contains('is-open');
   if (event.key === 'Escape' && (audioOpen || playerSettings.open)) {
     event.preventDefault();
@@ -1024,6 +1180,7 @@ player.addEventListener('keydown',event => {
   const key = event.key.toLowerCase();
   if (key === 'k' || (key === ' ' && !event.target.closest('button,summary'))) toggleFilmPlayback();
   else if (key === 'm') togglePlayerSound();
+  else if (key === 'c' && !playerCaptions.hidden) togglePlayerCaptions();
   else if (key === 'f') togglePlayerFullscreen();
   else if (key === 'arrowleft') seekFilm(video.currentTime - 10);
   else if (key === 'arrowright') seekFilm(video.currentTime + 10);
@@ -1034,6 +1191,7 @@ video.addEventListener('loadedmetadata', () => {
   if (video.videoWidth) playerStage.style.setProperty('--player-half-frame',`${video.videoHeight / video.videoWidth * 50}vw`);
   syncPlayerTimeline();
   if (current && inProgress(current)) seekFilm(Math.min(progress[current.id].time,video.duration - 1));
+  syncPlayerCaptions();
   syncPlayerFullscreen();
 });
 video.addEventListener('timeupdate', () => {
@@ -1042,12 +1200,14 @@ video.addEventListener('timeupdate', () => {
 });
 for (const event of ['durationchange','emptied']) video.addEventListener(event,syncPlayerTimeline);
 for (const event of ['play','pause','ended','emptied']) video.addEventListener(event,syncPlayerPlayback);
+for (const event of ['playing','pause','ended']) video.addEventListener(event,showPlayerChrome);
 video.addEventListener('volumechange',syncPlayerSound);
 video.addEventListener('ratechange',syncPlayerSpeed);
 video.addEventListener('ended',saveProgress);
 video.addEventListener('pause',saveProgress);
 video.addEventListener('error', () => {
   if (current) playerError.hidden = false;
+  showPlayerChrome();
   syncPlayerPlayback();
   syncPlayerTimeline();
 });
@@ -1071,5 +1231,4 @@ history.scrollRestoration = 'manual';
 window.addEventListener('hashchange', () => route({restore:true}));
 window.addEventListener('popstate', () => route({restore:true}));
 window.addEventListener('scroll', updateHeader, {passive:true});
-renderHero();
 route();

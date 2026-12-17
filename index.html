@@ -7,7 +7,6 @@
   <meta name="description" content="cinne, uma seleção de curtas completos e um catálogo editorial de filmes e séries.">
   <title>cinne · Filmes, séries e curtas</title>
   <link rel="icon" type="image/png" href="assets/icon.png">
-  <link rel="preload" href="assets/art/spring-hero.webp" as="image" fetchpriority="high">
   <link rel="stylesheet" href="assets/cine.css">
   <script defer src="assets/catalog.js"></script>
   <script defer src="assets/cine.js"></script>
@@ -30,14 +29,15 @@
   </header>
 
   <main id="conteudo" tabindex="-1">
-    <section class="hero" id="hero" aria-label="Destaques" aria-roledescription="carrossel">
-      <div class="hero-art" aria-hidden="true"></div>
+    <section class="hero" id="hero" aria-label="Destaques" aria-roledescription="carrossel" hidden>
+      <div class="hero-art" aria-hidden="true"><video class="hero-motion" muted loop playsinline preload="none" tabindex="-1"></video></div>
       <div class="hero-copy"></div>
       <div class="hero-selection" role="group" aria-label="Controles dos destaques" aria-describedby="hero-controls-help">
         <span class="sr-only" id="hero-controls-help">Escolher um destaque interrompe a troca automática.</span>
         <button class="icon" type="button" data-step="-1" data-icon="left" aria-label="Destaque anterior"></button>
         <div class="hero-options"></div>
         <button class="icon" type="button" data-step="1" data-icon="right" aria-label="Próximo destaque"></button>
+        <button class="icon" type="button" id="hero-rotation" data-icon="pause" aria-label="Pausar destaques"></button>
       </div>
     </section>
     <div class="catalog" id="catalog"></div>
@@ -71,10 +71,10 @@
     <div class="search-results search-content" id="search-results"></div>
   </dialog>
   <dialog id="player" class="player-dialog" aria-labelledby="player-title">
-    <div class="player-stage">
+    <div class="player-stage" tabindex="-1" autofocus>
       <video id="film" controls playsinline preload="metadata" aria-labelledby="player-title"></video>
       <div class="player-heading">
-        <button class="btn player-back" data-close data-icon="arrow" type="button" autofocus>Voltar</button>
+        <button class="btn player-back" data-close data-icon="arrow" type="button">Voltar</button>
         <h2 id="player-title"></h2>
       </div>
       <div class="player-controls" role="group" aria-label="Controles de reprodução" hidden>
@@ -92,6 +92,7 @@
           <input class="player-range" id="player-seek" type="range" min="0" max="0" value="0" step="0.1" aria-label="Posição da reprodução" disabled>
           <span class="player-time" aria-hidden="true"><span id="player-time">0:00</span><span class="player-time-total"> / <span id="player-duration">0:00</span></span></span>
         </div>
+        <button class="icon player-captions" id="player-captions" data-icon="captions" type="button" aria-label="Legendas em português" aria-keyshortcuts="C" aria-pressed="false" hidden></button>
         <details class="player-settings">
           <summary class="icon" data-icon="settings" aria-label="Opções de reprodução"></summary>
           <div class="player-settings-panel">
