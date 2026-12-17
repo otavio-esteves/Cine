@@ -62,7 +62,7 @@ test('reproduz HLS, carrega WebVTT e encerra novas entregas após revogação', 
         assert.match(await pending.textContent(), /Estado técnico processed/);
 
         const versionPanel = operator.locator('section').filter({ has: operator.getByRole('heading', { name: `video · ${version}`, exact: true }) });
-        await versionPanel.getByLabel('Motivo').fill('Revogação na auditoria local');
+        await versionPanel.getByLabel('Motivo', { exact: true }).fill('Revogação na auditoria local');
         const csrf = await viewer.locator('meta[name="csrf-token"]').getAttribute('content');
         const authorize = `/playback/${version}/authorize`;
         const renewed = await viewer.request.post(authorize, { headers: { 'X-CSRF-TOKEN': csrf } });
@@ -80,6 +80,60 @@ test('reproduz HLS, carrega WebVTT e encerra novas entregas após revogação', 
         assert.equal((await viewer.request.get('/title/estacao-das-orquideas')).status(), 404);
         assert.equal((await viewer.request.get('/title/relogio-de-papel')).status(), 200);
         console.log(`Retirada local, da ação à primeira negativa observada: ${latency} ms`);
+    } finally {
+        await browser.close();
+    }
+});
+
+test('renova a reprodução pelo caminho nativo e retoma a posição', { timeout: 30000 }, async () => {
+    const browser = await chromium.launch();
+    try {
+        const page = await browser.newPage({ baseURL: env.CINE_CATALOG_AUDIT_URL });
+        await page.addInitScript(() => {
+            const media = globalThis.HTMLVideoElement.prototype;
+            media.canPlayType = () => 'probably';
+            Object.defineProperties(media, {
+                src: {
+                    set() {
+                        this.dataset.sourceLoads = String(Number(this.dataset.sourceLoads || 0) + 1);
+                        globalThis.queueMicrotask(() => this.dispatchEvent(new globalThis.Event('loadedmetadata')));
+                    },
+                },
+                duration: { get: () => 90 },
+                currentTime: {
+                    get() { return Number(this.dataset.time || 0); },
+                    set(time) { this.dataset.time = String(time); },
+                },
+                paused: { get() { return this.dataset.playing !== 'true'; } },
+            });
+            media.load = function () { this.currentTime = 0; };
+            media.play = function () { this.dataset.playing = 'true'; return Promise.resolve(); };
+            media.pause = function () { this.dataset.playing = 'false'; };
+        });
+        let authorizations = 0;
+        await page.route('**/playback/*/authorize', async route => {
+            const response = await route.fetch();
+            const json = await response.json();
+            authorizations++;
+            if (authorizations === 1) json.expiresAt = new Date(Date.now() - 1000).toISOString();
+            await route.fulfill({ response, json });
+        });
+        await page.goto('/watch/relogio-de-papel/episodes/10000000-0000-4000-8000-000000000003');
+        await page.getByRole('button', { name: 'Carregar reprodução' }).click();
+        const video = page.locator('video');
+        await page.waitForFunction(() => globalThis.document.querySelector('video').dataset.playing === 'true', undefined, { timeout: 5000 });
+        await page.getByRole('link', { name: 'Voltar para a ficha' }).focus();
+        await page.keyboard.press('k');
+        assert.equal(await video.evaluate(element => element.paused), false);
+        await video.evaluate(element => {
+            element.currentTime = 2;
+            element.dispatchEvent(new globalThis.Event('error'));
+        });
+        await page.waitForFunction(() => {
+            const current = globalThis.document.querySelector('video');
+            return current.dataset.sourceLoads === '2' && !current.paused && current.currentTime === 2;
+        }, undefined, { timeout: 5000 });
+        assert.equal(authorizations, 2);
     } finally {
         await browser.close();
     }

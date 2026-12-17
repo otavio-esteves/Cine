@@ -14,7 +14,7 @@
         </nav>
         <div class="header-tools">
             <a class="header-action header-search" href="{{ route('catalog.search') }}" data-open-search aria-label="Buscar" aria-haspopup="dialog">
-                <x-icon name="search" /><span>Buscar</span><kbd aria-hidden="true">/</kbd>
+                <x-icon name="search" /><span>Buscar</span>
             </a>
             <a class="header-action" href="{{ route('catalog.library') }}" aria-label="Minha lista" @if (request()->routeIs('catalog.library')) aria-current="page" @endif>
                 <x-icon name="bookmark" /><span>Minha lista</span>

@@ -24,7 +24,6 @@ FILES = {
     "index.m3u8": "application/vnd.apple.mpegurl",
     "small.m3u8": "application/vnd.apple.mpegurl",
     "large.m3u8": "application/vnd.apple.mpegurl",
-    "pt-BR.vtt": "text/vtt; charset=utf-8",
 }
 
 
@@ -51,7 +50,7 @@ def status(root):
     return json.loads(path.read_text()) if path.exists() else {"state": "waiting"}
 
 
-def convert(root, source, synthetic=False):
+def convert(root, source):
     with source.open("rb") as original:
         checksum = hashlib.file_digest(original, "sha256").hexdigest()
     for label, size in (("small", "192:108"), ("large", "384:216")):
@@ -69,10 +68,6 @@ def convert(root, source, synthetic=False):
         "#EXT-X-STREAM-INF:BANDWIDTH=280000\nsmall.m3u8\n"
         "#EXT-X-STREAM-INF:BANDWIDTH=560000\nlarge.m3u8\n"
     )
-    if synthetic:
-        (root / "pt-BR.vtt").write_text("WEBVTT\n\n00:00:00.000 --> 00:00:03.000\n[Som sintético]\n")
-
-
     stage(root, "processed", checksum)
 
 
@@ -208,7 +203,18 @@ def fixture(version):
         "-f", "lavfi", "-i", "sine=frequency=330", "-t", "8", "-c:v", "libx264", "-threads", "1",
         "-pix_fmt", "yuv420p", "-c:a", "aac", str(source),
     ], check=True, timeout=30)
-    convert(root, source, synthetic=True)
+    convert(root, source)
+
+
+def restore_original(version, expected_hash):
+    data = sys.stdin.buffer.read(LIMIT + 1)
+    root = asset(version)
+    if root is None or not data or len(data) > LIMIT or hashlib.sha256(data).hexdigest() != expected_hash:
+        raise ValueError("Invalid restored original")
+    root.mkdir(mode=0o700)
+    source = root / "source.mp4"
+    source.write_bytes(data)
+    convert(root, source)
 
 
 if __name__ == "__main__":
@@ -216,5 +222,7 @@ if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "fixture":
         for version in sys.argv[2:]:
             fixture(version)
+    elif len(sys.argv) == 4 and sys.argv[1] == "restore-original":
+        restore_original(sys.argv[2], sys.argv[3])
     else:
         ThreadingHTTPServer(("0.0.0.0", 8099), Handler).serve_forever()

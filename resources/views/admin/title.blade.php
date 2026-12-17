@@ -32,6 +32,9 @@
         <section>
             <h3>{{ $version->kind }} · {{ $version->id }}</h3>
             <p>Estado técnico {{ $version->state }} · direitos {{ $version->rights_state }}</p>
+            @if ($version->kind === 'video' && $version->rights_state !== 'revoked')
+                @include('admin.captions', ['track' => $captionTracks->get($version->id)])
+            @endif
             @can('editorial', 'editor')
                 @if ($version->kind === 'video' && in_array($version->state, ['pending', 'uploading'], true) && app(\App\Vod\VodGateway::class)->enabled() && app(\App\Vod\VodGateway::class)->provider() === $version->provider)
                     <form data-vod-upload action="{{ url($base.'/media/'.$version->id.'/upload') }}" method="post" class="editor-form">

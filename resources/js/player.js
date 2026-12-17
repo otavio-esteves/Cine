@@ -3,9 +3,9 @@ import { readLocal, writeLocal } from './library.js';
 const { document, location } = globalThis;
 const root = document.querySelector('[data-player]');
 
-function deliveryUrl(value) {
+function deliveryUrl(value, prefix) {
     const url = new globalThis.URL(value, location.origin);
-    if (url.origin !== location.origin || !url.pathname.startsWith('/vod/play/')) throw new Error('URL inválida');
+    if (url.origin !== location.origin || !url.pathname.startsWith(prefix)) throw new Error('URL inválida');
     return url.href;
 }
 
@@ -30,9 +30,15 @@ function init(player) {
     let version;
     let expires = 0;
     let lastSave = 0;
-    let resume = 0;
+    let resume = null;
+    let sourceReady = false;
+    let playWanted = false;
+    let renewalTimer;
+    let lastRenewPosition = null;
 
     function cleanup() {
+        sourceReady = false;
+        globalThis.clearTimeout(renewalTimer);
         request?.abort();
         engine?.destroy();
         engine = undefined;
@@ -46,6 +52,7 @@ function init(player) {
     }
 
     function fail() {
+        cleanup();
         status.textContent = 'A reprodução está indisponível. Tente novamente ou volte ao catálogo.';
         button.hidden = false;
         startLabel.textContent = 'Tentar novamente';
@@ -69,25 +76,28 @@ function init(player) {
 
     async function load(play) {
         cleanup();
+        playWanted = play;
         button.disabled = true;
         status.textContent = 'Verificando disponibilidade…';
-        request = new globalThis.AbortController();
+        const attempt = new globalThis.AbortController();
+        request = attempt;
         try {
             const response = await globalThis.fetch(authorize, {
-                method: 'POST', credentials: 'same-origin', signal: request.signal,
+                method: 'POST', credentials: 'same-origin', signal: attempt.signal,
                 headers: { Accept: 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content },
             });
             if (!response.ok) throw new Error('Acesso recusado');
             const authorization = await response.json();
+            if (attempt.signal.aborted) return;
             version = authorization.versionId;
             expires = Date.parse(authorization.expiresAt);
-            const url = deliveryUrl(authorization.url);
+            const url = deliveryUrl(authorization.url, '/vod/play/');
             for (const item of authorization.tracks) {
                 const track = document.createElement('track');
                 track.kind = 'captions';
                 track.label = item.label;
                 track.srclang = item.language;
-                track.src = deliveryUrl(item.url);
+                track.src = deliveryUrl(item.url, '/captions/');
                 track.default = readLocal('captions', false) === true;
                 video.append(track);
             }
@@ -95,6 +105,7 @@ function init(player) {
                 video.src = url;
             } else {
                 const { default: Hls } = await import('hls.js');
+                if (attempt.signal.aborted) return;
                 if (!Hls.isSupported()) throw new Error('HLS indisponível');
                 engine = new Hls();
                 engine.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
@@ -104,33 +115,60 @@ function init(player) {
                     qualityLabel.hidden = data.levels.length < 2;
                 });
                 engine.on(Hls.Events.ERROR, (_, data) => {
-                    if (!data.fatal) return;
-                    if (Date.now() >= expires && video.currentTime > 0) {
-                        resume = video.currentTime;
-                        void load(!video.paused);
-                    } else {
-                        fail();
-                    }
+                    if (data.fatal && !attempt.signal.aborted) recover();
                 });
                 engine.loadSource(url);
                 engine.attachMedia(video);
             }
+            sourceReady = true;
             captions.hidden = video.textTracks.length === 0;
             status.textContent = '';
             button.hidden = true;
             chrome.hidden = false;
             video.controls = false;
-            if (play) await video.play().catch(() => { status.textContent = 'Pressione reproduzir no player.'; });
+            if (play) await video.play().catch(() => {
+                if (!attempt.signal.aborted) status.textContent = 'Pressione reproduzir no player.';
+            });
         } catch (error) {
-            if (error.name !== 'AbortError') fail();
+            if (!attempt.signal.aborted && error.name !== 'AbortError') fail();
         } finally {
-            button.disabled = false;
+            if (request === attempt) button.disabled = false;
         }
     }
 
-    button.addEventListener('click', () => void load(true));
+    function recover() {
+        if (!sourceReady) return;
+        const position = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+        if (Date.now() < expires || (lastRenewPosition !== null && Math.abs(lastRenewPosition - position) < 0.1)) {
+            fail();
+            return;
+        }
+        lastRenewPosition = position;
+        if (position > 0) resume = position;
+        void load(playWanted);
+    }
+
+    function renewIfStillBuffering() {
+        if (!sourceReady || !playWanted || video.ended || video.readyState >= 3) return;
+        globalThis.clearTimeout(renewalTimer);
+        renewalTimer = globalThis.setTimeout(() => {
+            if (sourceReady && playWanted && !video.ended && video.readyState < 3) recover();
+        }, Math.max(0, expires - Date.now()));
+    }
+
+    const start = () => { lastRenewPosition = null; void load(true); };
+    button.addEventListener('click', start);
     quality.addEventListener('change', () => { if (engine) engine.currentLevel = Number(quality.value); });
-    const playPause = () => { if (video.paused) void video.play().catch(fail); else video.pause(); };
+    const playPause = () => {
+        playWanted = video.paused;
+        if (playWanted) {
+            if (!sourceReady || (Date.now() >= expires && video.readyState < 3)) {
+                if (sourceReady) recover(); else start();
+                return;
+            }
+            void video.play().catch(recover);
+        } else video.pause();
+    };
     const changeMute = () => { video.muted = !video.muted; };
     const changeCaptions = () => {
         if (!video.textTracks.length) return;
@@ -156,8 +194,14 @@ function init(player) {
     const syncPlay = () => toggle.setAttribute('aria-label', video.paused ? 'Reproduzir' : 'Pausar');
     toggle.addEventListener('click', playPause);
     video.addEventListener('click', () => { if (!chrome.hidden) playPause(); });
-    video.addEventListener('play', syncPlay);
-    video.addEventListener('pause', syncPlay);
+    video.addEventListener('play', () => { if (sourceReady) playWanted = true; syncPlay(); });
+    video.addEventListener('pause', () => {
+        if (sourceReady && !video.error) playWanted = false;
+        syncPlay();
+    });
+    video.addEventListener('playing', () => globalThis.clearTimeout(renewalTimer));
+    video.addEventListener('waiting', renewIfStillBuffering);
+    video.addEventListener('stalled', renewIfStillBuffering);
     mute.addEventListener('click', changeMute);
     volume.addEventListener('input', () => { video.volume = Number(volume.value); video.muted = false; });
     video.addEventListener('volumechange', () => {
@@ -177,20 +221,23 @@ function init(player) {
         offset.addEventListener('click', () => targetTime(video.currentTime + Number(offset.dataset.seekOffset)));
     }
     const shortcuts = { k: playPause, m: changeMute, c: changeCaptions, f: changeFullscreen };
-    document.addEventListener('keydown', event => {
-        if (chrome.hidden || event.ctrlKey || event.metaKey || event.altKey || event.repeat || event.target.closest?.('input, select, textarea, button, summary')) return;
+    player.addEventListener('keydown', event => {
+        const focused = event.target === player || event.target === video || chrome.contains(event.target);
+        if (!focused) return;
+        if (chrome.hidden || event.ctrlKey || event.metaKey || event.altKey || event.repeat || event.target.closest?.('input, select, textarea, [contenteditable]')) return;
         const action = shortcuts[event.key.toLowerCase()];
         if (action) { event.preventDefault(); action(); }
     });
     video.addEventListener('loadedmetadata', () => {
         const stored = viewingState();
         const progress = stored[player.dataset.entry] ?? stored[player.dataset.legacy];
-        if (!resume && progress && Number.isFinite(progress.time) && !progress.finished
+        if (resume === null && progress && Number.isFinite(progress.time) && !progress.finished
             && (progress.version === version || (!progress.version && Math.abs(progress.duration - video.duration) <= 1))) {
             resume = progress.time;
         }
-        if (resume >= 0 && resume < video.duration - 0.5) video.currentTime = resume;
-        resume = 0;
+        if (resume !== null && resume >= 0 && resume < video.duration - 0.5) video.currentTime = resume;
+        resume = null;
+        video.playbackRate = Number(rate.value);
         syncTime();
     });
     video.textTracks.addEventListener('change', () => {
@@ -209,7 +256,7 @@ function init(player) {
     });
     video.addEventListener('pause', () => persist());
     video.addEventListener('ended', () => persist(true));
-    video.addEventListener('error', () => { if (version && !engine) fail(); });
+    video.addEventListener('error', () => { if (!engine) recover(); });
     globalThis.addEventListener('pagehide', () => { persist(video.ended); cleanup(); });
 }
 

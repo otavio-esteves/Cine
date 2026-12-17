@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Catalog\Catalog;
 use App\Editorial\Audit;
 use App\Editorial\Publication;
+use App\Vod\CaptionTrack;
 use App\Vod\Playback;
 use App\Vod\Reconcile;
 use App\Vod\VodGateway;
@@ -13,6 +14,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\URL;
 use Symfony\Component\HttpFoundation\Response;
 
 final class VodController
@@ -37,7 +39,12 @@ final class VodController
         abort_if($media === null || ! $vod->supports($media->provider), 404);
         $expiration = $playback->expiration($media);
         abort_if($expiration <= now()->timestamp, 404);
-        $tracks = $media->captions_approved ? [['language' => 'pt-BR', 'label' => 'Português', 'url' => $vod->path('play', $version, $expiration, 'pt-BR.vtt')]] : [];
+        $track = CaptionTrack::available($version)->first(['rights_until']);
+        $captionExpiration = $track?->rights_until === null ? $expiration : min($expiration, strtotime($track->rights_until));
+        $tracks = $track === null ? [] : [[
+            'language' => 'pt-BR', 'label' => 'Português',
+            'url' => URL::temporarySignedRoute('playback.captions', now()->setTimestamp($captionExpiration), ['version' => $version], absolute: false),
+        ]];
 
         return response()->json([
             'versionId' => $version, 'expiresAt' => gmdate('Y-m-d\TH:i:s\Z', $expiration),

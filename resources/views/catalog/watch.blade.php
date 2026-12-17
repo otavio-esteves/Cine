@@ -8,7 +8,7 @@
 @endpush
 
 @section('shell')
-    <main class="player-stage" data-player data-authorize="{{ route('playback.authorize', $viewing->active_video_id) }}"
+    <main class="player-stage" tabindex="0" data-player data-authorize="{{ route('playback.authorize', $viewing->active_video_id) }}"
         data-entry="{{ $viewing->id }}" data-legacy="{{ $viewing->legacy_id ?? '' }}">
         <video controls playsinline preload="none" poster="{{ route('catalog.art', $title->active_art_id) }}" aria-labelledby="page-heading"></video>
         <header class="player-heading">

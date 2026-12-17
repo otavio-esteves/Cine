@@ -28,13 +28,15 @@ final class EditorialController
         $seasons = DB::table('seasons')->where('title_id', $title)->orderBy('number')->get();
         $episodes = DB::table('episodes')->whereIn('season_id', $seasons->pluck('id'))->orderBy('number')->get();
         $versions = DB::table('media_versions')->where('title_id', $title)->orWhereIn('episode_id', $episodes->pluck('id'))->orderByDesc('created_at')->get();
+        $captionTracks = DB::table('caption_tracks')->whereIn('version_id', $versions->pluck('id'))
+            ->get(['version_id', 'sha256', 'reviewed_at', 'rights_ref', 'revoked_at'])->keyBy('version_id');
         $categoryText = DB::table('categories')->join('category_title', 'categories.id', '=', 'category_title.category_id')
             ->where('category_title.title_id', $title)->orderBy('categories.name')->pluck('categories.name')->implode(', ');
         $creditText = collect(json_decode($record->credits, true, flags: JSON_THROW_ON_ERROR))
             ->map(fn (array $credit) => implode(' | ', array_filter([$credit['name'], $credit['role'], $credit['url'] ?? null])))
             ->implode("\n");
 
-        return view('admin.title', compact('record', 'seasons', 'episodes', 'versions', 'categoryText', 'creditText'));
+        return view('admin.title', compact('record', 'seasons', 'episodes', 'versions', 'captionTracks', 'categoryText', 'creditText'));
     }
 
     public function create(Request $request): RedirectResponse

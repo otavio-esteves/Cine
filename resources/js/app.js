@@ -212,12 +212,6 @@ function initSearch() {
         pending?.abort();
         opener?.focus();
     });
-    document.addEventListener('keydown', event => {
-        if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey || dialog.open
-            || event.target.closest?.('input, textarea, select, [contenteditable]')) return;
-        event.preventDefault();
-        open(document.activeElement);
-    });
 }
 
 if (!resolveLegacy()) {

@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\CaptionController;
 use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\EditorialController;
 use App\Http\Controllers\IdentityController;
@@ -28,6 +29,7 @@ if (app(VodGateway::class)->enabled()) {
     Route::get('/watch/{slug}/episodes/{episode}', [VodController::class, 'watch'])->whereUuid('episode')->name('watch.episode');
     Route::get('/watch/{slug}', [VodController::class, 'watch'])->name('watch.title');
     Route::post('/playback/{version}/authorize', [VodController::class, 'authorizePlayback'])->whereUuid('version')->middleware('throttle:vod-authorization')->name('playback.authorize');
+    Route::get('/captions/{version}/pt-BR.vtt', [CaptionController::class, 'show'])->whereUuid('version')->middleware('signed:relative')->name('playback.captions');
     Route::get('/__cine/vod/allowed/{version}', [VodController::class, 'allowed'])->whereUuid('version');
     Route::post('/webhooks/media/'.app(VodGateway::class)->provider(), [VodController::class, 'event'])->middleware('throttle:vod-webhook');
 }
@@ -55,6 +57,13 @@ Route::prefix('admin')->middleware(['auth', ActiveAccount::class])->group(functi
         Route::post('/titles/{title}/media/{version}/review', [MediaController::class, 'review'])->whereUuid(['title', 'version']);
         Route::post('/titles/{title}/media/{version}/approve', [MediaController::class, 'approve'])->whereUuid(['title', 'version']);
         Route::post('/titles/{title}/media/{version}/revoke', [MediaController::class, 'revoke'])->whereUuid(['title', 'version']);
+        Route::prefix('/titles/{title}/media/{version}/captions')->group(function (): void {
+            Route::post('/', [CaptionController::class, 'store'])->whereUuid(['title', 'version']);
+            Route::get('/', [CaptionController::class, 'preview'])->whereUuid(['title', 'version'])->name('admin.captions.preview');
+            Route::post('/review', [CaptionController::class, 'review'])->whereUuid(['title', 'version']);
+            Route::post('/approve', [CaptionController::class, 'approve'])->whereUuid(['title', 'version']);
+            Route::post('/revoke', [CaptionController::class, 'revoke'])->whereUuid(['title', 'version']);
+        });
         if (app(VodGateway::class)->enabled()) {
             Route::post('/titles/{title}/media/{version}/upload', [VodController::class, 'upload'])->whereUuid(['title', 'version'])->middleware('throttle:vod-upload');
         }

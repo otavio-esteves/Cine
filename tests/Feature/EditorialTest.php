@@ -5,6 +5,7 @@ use Database\Seeders\AuditCatalogSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\URL;
 
 uses(DatabaseTransactions::class);
 
@@ -92,4 +93,31 @@ it('entrega somente a arte armazenada e selecionada enquanto vigente', function 
     $this->post("$base/revoke", ['reason' => 'Retirada de arte no teste'])->assertRedirect();
     $this->get($url)->assertNotFound();
     $this->get('/title/estacao-das-orquideas')->assertNotFound();
+});
+
+it('entrega a legenda editorial após o envio, a revisão e a aprovação dos direitos', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $title = AuditCatalogSeeder::FILM;
+    $version = AuditCatalogSeeder::VIDEO;
+    DB::table('caption_tracks')->where('version_id', $version)->delete();
+    $base = "/admin/titles/$title/media/$version/captions";
+    $editor = editorialUser(['editor', 'reviewer', 'rights']);
+    $content = "WEBVTT\n\n00:00:00.000 --> 00:00:03.000\n[Som editorial]\n";
+    $digest = hash('sha256', $content);
+    $this->actingAs($editor)->withSession(['identity.version' => 1, 'identity.mfa' => [$editor->id, 1]]);
+    $this->post($base, [
+        'captions' => UploadedFile::fake()->createWithContent('pt-BR.vtt', $content),
+        'source_ref' => 'Legenda produzida para o teste',
+    ])->assertRedirect();
+    $this->get($base)->assertOk()->assertSee('[Som editorial]');
+    $this->post("$base/review", ['sha256' => $digest])->assertRedirect();
+    $this->post("$base/approve", ['sha256' => $digest, 'rights_ref' => 'Autorização de teste'])->assertRedirect();
+    $ticket = $this->postJson("/playback/$version/authorize")->assertOk();
+    $url = $ticket->json('tracks.0.url');
+    $this->get($url)->assertOk()->assertHeader('Content-Type', 'text/vtt; charset=UTF-8')->assertSee('[Som editorial]');
+    parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+    expect((int) $query['expires'])->toBeLessThanOrEqual(now()->addSeconds(30)->timestamp);
+    $this->post("$base/revoke", ['reason' => 'Retirada da legenda de teste'])->assertRedirect();
+    $this->get(URL::temporarySignedRoute('playback.captions', now()->addMinute(), ['version' => $version], absolute: false))->assertNotFound();
+    $this->postJson("/playback/$version/authorize")->assertJsonPath('tracks', []);
 });

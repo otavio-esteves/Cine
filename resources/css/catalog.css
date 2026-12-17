@@ -62,7 +62,6 @@ main:focus, #hero-heading:focus, #title-heading:focus, #browse-title:focus { out
 }
 .header-tools { justify-self: end; gap: clamp(4px,.55vw,8px); }
 .header-action .ico { width: 18px; height: 18px; }
-.header-search kbd { color: var(--muted); font: 12px/1 Inter,sans-serif; }
 .mobile-nav { display: none; }
 
 .hero { position: relative; isolation: isolate; display: grid; grid-template-rows: 1fr auto; align-items: center; row-gap: clamp(13px,2.5svh,26px); min-height: clamp(490px,74svh,860px); margin-top: calc(-1 * var(--nav)); padding: calc(var(--nav) + clamp(20px,4svh,48px)) var(--pad) clamp(16px,2.8svh,30px); background: var(--bg); overflow: hidden; touch-action: pan-y; }
@@ -226,7 +225,7 @@ dialog[open] { animation: dialog-in .25s var(--ease) both; }
 .title-credit { margin: 17px 0 0; font-size: 12px; color: var(--muted); }
 
 .player-stage { position: relative; width: 100%; height: 100%; background: var(--bg); }
-.player-stage:focus { outline: none; }
+.player-stage:focus-visible { outline-offset: -4px; }
 .player-stage video { display: block; width: 100%; height: 100%; object-fit: contain; }
 .player-stage video:not([controls]) { cursor: pointer; }
 .player-heading { position: absolute; inset: max(18px,env(safe-area-inset-top)) max(var(--pad),env(safe-area-inset-right)) auto max(var(--pad),env(safe-area-inset-left)); display: flex; align-items: center; gap: 14px; pointer-events: none; }
@@ -267,7 +266,7 @@ dialog[open] { animation: dialog-in .25s var(--ease) both; }
 }
 @media(max-width:1020px) {
   .header-search { width: 44px; padding: 0; }
-  .header-search span, .header-search kbd { display: none; }
+  .header-search span { display: none; }
 }
 @media(max-width:850px) {
   .track { --columns: 3.2; --gaps: 3; }
