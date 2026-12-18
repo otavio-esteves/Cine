@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\ContentSecurity;
 use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
 
@@ -12,6 +13,7 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->redirectUsersTo(fn () => route('account.profile'));
         $middleware->trustProxies(headers: Request::HEADER_X_FORWARDED_PROTO | Request::HEADER_X_FORWARDED_FOR);
         $middleware->trustHosts(at: function (): array {
             $host = parse_url((string) config('app.url'), PHP_URL_HOST);
@@ -21,5 +23,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->web(append: [ContentSecurity::class]);
         $middleware->validateCsrfTokens(except: ['webhooks/media/local', 'webhooks/media/gateway']);
     })
-    ->withExceptions()
+    ->withExceptions(function (Exceptions $exceptions): void {
+        $exceptions->dontFlash(['code', 'recovery_code', 'authenticator_code', 'previous_code']);
+    })
     ->create();

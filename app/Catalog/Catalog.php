@@ -2,7 +2,7 @@
 
 namespace App\Catalog;
 
-use App\Editorial\MediaRights;
+use App\Editorial\AvailableMedia;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -20,12 +20,10 @@ final class Catalog
         return DB::table('titles')
             ->where('titles.published_at', '<=', now())
             ->whereNull('titles.withdrawn_at')
-            ->where('titles.art_approved', true)
-            ->whereExists(MediaRights::eligible('art')->selectRaw('1')->whereColumn('media_versions.id', 'titles.active_art_id')->whereColumn('media_versions.title_id', 'titles.id'))
-            ->where(fn (Builder $query) => $query->whereNull('titles.rights_until')->orWhere('titles.rights_until', '>', now()))
+            ->whereExists(AvailableMedia::query('art')->selectRaw('1')->whereColumn('media_versions.id', 'titles.active_art_id')->whereColumn('media_versions.title_id', 'titles.id'))
             ->where(function (Builder $query): void {
-                $query->where(fn (Builder $film) => $film->where('titles.type', 'film')->where('titles.duration_seconds', '>', 0)
-                    ->whereExists(MediaRights::eligible('video')->selectRaw('1')->whereColumn('media_versions.id', 'titles.active_video_id')->whereColumn('media_versions.title_id', 'titles.id')))
+                $query->where(fn (Builder $film) => $film->where('titles.type', 'film')
+                    ->whereExists(AvailableMedia::query('video')->selectRaw('1')->whereColumn('media_versions.id', 'titles.active_video_id')->whereColumn('media_versions.title_id', 'titles.id')))
                     ->orWhere(fn (Builder $series) => $series->where('titles.type', 'series')
                         ->whereExists($this->episodes()->selectRaw('1')->whereColumn('seasons.title_id', 'titles.id')));
             });
@@ -38,9 +36,7 @@ final class Catalog
             ->whereNull('seasons.withdrawn_at')
             ->where('episodes.published_at', '<=', now())
             ->whereNull('episodes.withdrawn_at')
-            ->where('episodes.duration_seconds', '>', 0)
-            ->whereExists(MediaRights::eligible('video')->selectRaw('1')->whereColumn('media_versions.id', 'episodes.active_video_id')->whereColumn('media_versions.episode_id', 'episodes.id'))
-            ->where(fn (Builder $query) => $query->whereNull('episodes.rights_until')->orWhere('episodes.rights_until', '>', now()));
+            ->whereExists(AvailableMedia::query('video')->selectRaw('1')->whereColumn('media_versions.id', 'episodes.active_video_id')->whereColumn('media_versions.episode_id', 'episodes.id'));
     }
 
     public function title(string $slug): stdClass

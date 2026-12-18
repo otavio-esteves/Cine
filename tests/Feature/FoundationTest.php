@@ -1,6 +1,10 @@
 <?php
 
+use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+uses(DatabaseTransactions::class);
 
 it('serve o catálogo inicial sem expor o acervo legado', function () {
     $this->get('/')
@@ -39,4 +43,15 @@ it('retorna pela aplicação a revisão e um valor lido do PostgreSQL', function
         ->assertOk()
         ->assertJsonPath('revision', config('cine.revision'))
         ->assertJsonPath('database_marker', $marker);
+});
+
+it('remove os campos de aprovação preservando o vínculo com os arquivos publicados', function () {
+    expect(Schema::hasColumn('media_versions', 'rights_state'))->toBeFalse()
+        ->and(Schema::hasColumn('media_versions', 'rights_territories'))->toBeFalse()
+        ->and(Schema::hasColumn('caption_tracks', 'rights_ref'))->toBeFalse()
+        ->and(Schema::hasColumn('titles', 'rights_until'))->toBeFalse()
+        ->and(Schema::hasColumn('episodes', 'rights_until'))->toBeFalse()
+        ->and(Schema::hasColumn('titles', 'editorial_notes'))->toBeTrue()
+        ->and(Schema::hasColumn('titles', 'active_art_id'))->toBeTrue()
+        ->and(Schema::hasColumn('titles', 'active_video_id'))->toBeTrue();
 });

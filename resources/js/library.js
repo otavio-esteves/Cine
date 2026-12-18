@@ -1,5 +1,6 @@
 const storage = () => globalThis.localStorage;
 const validId = id => typeof id === 'string' && /^[a-z0-9-]{1,100}$/.test(id);
+export const playbackDefaults = { captions: false, resumePlayback: true, rotateHighlights: true };
 
 export function readLocal(key, fallback) {
     try {
@@ -76,18 +77,20 @@ export function initLibrary(document) {
     const clear = library.querySelector('[data-library-clear]');
     const transfer = library.querySelector('[data-library-transfer]');
     const render = () => {
-        const rows = [...new Set(favorites().map(id => available.get(id)).filter(Boolean))];
-        const current = rows.map(row => row.dataset.id);
-        writeLocal('list', current);
+        const saved = favorites();
+        const rows = [...new Set(saved.map(id => available.get(id)).filter(Boolean))];
+        const current = [...new Set(saved.map(id => available.get(id)?.dataset.id ?? id))];
+        if (current.length !== saved.length || current.some((id, index) => id !== saved[index])) writeLocal('list', current);
         items.replaceChildren(...rows.map(row => row.cloneNode(true)));
         status.textContent = rows.length ? '' : 'Sua lista está vazia.';
         status.hidden = rows.length > 0;
-        clear.hidden = !rows.length && !readLocal('viewing', null) && readLocal('captions', null) === null;
+        clear.hidden = !saved.length && !readLocal('viewing', null)
+            && Object.keys(playbackDefaults).every(key => readLocal(key, null) === null);
         updateFavorites();
     };
     clear.addEventListener('click', () => {
         try {
-            for (const key of ['list', 'viewing', 'captions']) storage().removeItem('cine.' + key);
+            for (const key of ['list', 'viewing', ...Object.keys(playbackDefaults)]) storage().removeItem('cine.' + key);
             render();
             status.focus();
         } catch {
@@ -100,7 +103,7 @@ export function initLibrary(document) {
     transfer.querySelector('[data-library-export]').addEventListener('click', () => {
         const payload = {
             format: 1, list: favorites().slice(0, 1000), viewing: validProgress(readLocal('viewing', {})),
-            captions: readLocal('captions', false) === true,
+            ...Object.fromEntries(Object.entries(playbackDefaults).map(([key, value]) => [key, readLocal(key, value) === true])),
         };
         const objectUrl = globalThis.URL.createObjectURL(new globalThis.Blob([JSON.stringify(payload)], { type: 'application/json' }));
         const link = document.createElement('a');
@@ -116,8 +119,8 @@ export function initLibrary(document) {
             if (!file || file.size > 262144) throw new Error('Arquivo fora do limite');
             const data = JSON.parse(await file.text());
             if (data.format !== 1 || !Array.isArray(data.list) || typeof data.captions !== 'boolean') throw new Error('Formato desconhecido');
-            if (!writeLocal('list', data.list.slice(0, 1000).filter(validId))
-                || !writeLocal('viewing', validProgress(data.viewing)) || !writeLocal('captions', data.captions)) {
+            if (!writeLocal('list', data.list.slice(0, 1000).filter(validId)) || !writeLocal('viewing', validProgress(data.viewing))
+                || !Object.entries(playbackDefaults).every(([key, value]) => writeLocal(key, typeof data[key] === 'boolean' ? data[key] : value))) {
                 throw new Error('Armazenamento indisponível');
             }
             render();

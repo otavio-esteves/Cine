@@ -8,7 +8,7 @@ import { chromium } from 'playwright';
 const title = '10000000-0000-4000-8000-000000000001';
 const version = '10000000-0000-4000-8000-000000000004';
 
-test('reproduz HLS, carrega WebVTT e encerra novas entregas após revogação', { timeout: 90000 }, async () => {
+test('reproduz HLS, carrega WebVTT e encerra novas entregas após retirada', { timeout: 90000 }, async () => {
     const browser = await chromium.launch();
     try {
         const viewer = await browser.newPage({ baseURL: env.CINE_CATALOG_AUDIT_URL });
@@ -43,26 +43,45 @@ test('reproduz HLS, carrega WebVTT e encerra novas entregas após revogação', 
         await operator.getByRole('button', { name: 'Entrar' }).click();
         await operator.getByLabel('Ou código de recuperação').fill('auditoria-local-uso-unico');
         await operator.getByRole('button', { name: 'Confirmar' }).click();
+        await operator.waitForURL('**/conta');
+        const header = operator.locator('.site-header');
+        const editorialLink = header.getByRole('link', { name: 'Painel editorial' });
+        const accountLink = header.getByRole('link', { name: 'Minha conta' });
+        assert.ok((await editorialLink.boundingBox()).x < (await accountLink.boundingBox()).x);
+        await operator.setViewportSize({ width: 320, height: 720 });
+        const mobileNav = operator.getByRole('navigation', { name: 'Navegação principal' });
+        const mobileEditorialLink = mobileNav.getByRole('link', { name: 'Painel editorial' });
+        const mobileAccountLink = mobileNav.getByRole('link', { name: 'Minha conta' });
+        assert.ok((await mobileEditorialLink.boundingBox()).x < (await mobileAccountLink.boundingBox()).x);
+        await mobileEditorialLink.click();
         await operator.waitForURL('**/admin');
-        await operator.goto(`/admin/titles/${title}`);
-        const upload = operator.locator('form[data-vod-upload]');
-        await upload.locator('input[type=file]').setInputFiles({ name: 'auditoria.mp4', mimeType: 'video/mp4', buffer: readFileSync('/app/audit/input.mp4') });
+        const titleUrl = `**/admin/titles/${title}`;
+        const work = operator.getByRole('row').filter({ hasText: 'Estação das Orquídeas' });
+        const statusCell = work.getByRole('cell', { name: 'Publicada' });
+        await statusCell.scrollIntoViewIfNeeded();
+        const statusBox = await statusCell.boundingBox();
+        await operator.mouse.click(statusBox.x + statusBox.width - 4, statusBox.y + statusBox.height / 2);
+        await operator.waitForURL(titleUrl);
+
+        await operator.goBack();
+        await operator.setViewportSize({ width: 1280, height: 720 });
+        await work.getByRole('link').press('Enter');
+        await operator.waitForURL(titleUrl);
+        const upload = operator.locator('form[data-editorial-upload]');
+        await upload.locator('[data-video-file]').setInputFiles({ name: 'auditoria.mp4', mimeType: 'video/mp4', buffer: readFileSync('/app/audit/input.mp4') });
         const [received] = await Promise.all([
             operator.waitForResponse(response => response.request().method() === 'PUT' && response.url().includes('/vod/upload/'), { timeout: 10000 }),
-            upload.getByRole('button', { name: 'Enviar ao provedor' }).click(),
+            upload.getByRole('button', { name: 'Salvar e enviar' }).click(),
         ]);
         assert.equal(received.status(), 202);
-        await upload.getByText(/Original recebido/).waitFor();
-        const pending = operator.locator('section').filter({ has: operator.getByRole('heading', { name: 'video · 10000000-0000-4000-8000-000000000008', exact: true }) });
-        for (let attempt = 0; attempt < 20; attempt++) {
-            await operator.reload();
-            if ((await pending.textContent()).includes('Estado técnico processed')) break;
+        await operator.waitForURL(/envio=/);
+        const ready = operator.getByText('Vídeo pronto: auditoria.mp4', { exact: true });
+        for (let attempt = 0; attempt < 20 && !await ready.isVisible(); attempt++) {
             await operator.waitForTimeout(500);
+            await operator.reload();
         }
-        assert.match(await pending.textContent(), /Estado técnico processed/);
+        await ready.waitFor({ timeout: 5000 });
 
-        const versionPanel = operator.locator('section').filter({ has: operator.getByRole('heading', { name: `video · ${version}`, exact: true }) });
-        await versionPanel.getByLabel('Motivo', { exact: true }).fill('Revogação na auditoria local');
         const csrf = await viewer.locator('meta[name="csrf-token"]').getAttribute('content');
         const authorize = `/playback/${version}/authorize`;
         const renewed = await viewer.request.post(authorize, { headers: { 'X-CSRF-TOKEN': csrf } });
@@ -70,7 +89,7 @@ test('reproduz HLS, carrega WebVTT e encerra novas entregas após revogação', 
         const liveTicket = await renewed.json();
         assert.equal((await viewer.request.get(liveTicket.url)).status(), 200);
         const started = globalThis.performance.now();
-        await versionPanel.getByRole('button', { name: 'Revogar versão' }).click();
+        await operator.getByRole('button', { name: 'Retirar publicação' }).click();
         const denied = await viewer.request.get(liveTicket.url);
         const latency = Math.round(globalThis.performance.now() - started);
         assert.equal(denied.status(), 404);

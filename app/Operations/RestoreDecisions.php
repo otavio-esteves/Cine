@@ -9,17 +9,23 @@ use Illuminate\Support\Str;
 final class RestoreDecisions
 {
     public const TYPES = [
-        'rights.revoked', 'captions.revoked', 'identity.permissions_updated', 'title.published', 'title.withdrawn',
+        'media.withdrawn', 'captions.withdrawn', 'identity.permissions_updated', 'title.published', 'title.withdrawn',
         'episode.published', 'episode.withdrawn', 'season.withdrawn', 'season.published',
         'identity.invite_consumed', 'identity.RecoveryCodeReplaced', 'identity.RecoveryCodesGenerated',
         'identity.TwoFactorAuthenticationEnabled', 'identity.TwoFactorAuthenticationConfirmed', 'identity.TwoFactorAuthenticationDisabled',
+        'identity.email_updated', 'identity.password_updated', 'identity.sessions_revoked', 'identity.email_code_enabled',
+        'identity.operator_recovery',
     ];
 
     /** @param array{id: int, action: string, resource: string} $event */
     public function apply(array $event): void
     {
         $resource = $event['resource'];
-        $action = $event['action'];
+        $action = match ($event['action']) {
+            'rights.revoked' => 'media.withdrawn',
+            'captions.revoked' => 'captions.withdrawn',
+            default => $event['action'],
+        };
         $numeric = str_starts_with($action, 'identity.') || str_starts_with($action, 'season.');
         if (! in_array($action, self::TYPES, true) || $event['id'] < 1 || ($numeric ? ! ctype_digit($resource) : ! Str::isUuid($resource))) {
             throw new \InvalidArgumentException('Decisão de recuperação inválida.');
@@ -48,16 +54,20 @@ final class RestoreDecisions
                 return;
             }
             match ($action) {
-                'rights.revoked' => DB::table('media_versions')->where('id', $resource)->update(['rights_state' => 'revoked']),
-                'captions.revoked' => DB::table('caption_tracks')->where('version_id', $resource)->update(['revoked_at' => now()]),
-                'identity.permissions_updated' => DB::table('users')->where('id', $resource)->update([
+                'media.withdrawn' => DB::table('media_versions')->where('id', $resource)->update(['state' => 'withdrawn']),
+                'captions.withdrawn' => DB::table('caption_tracks')->where('version_id', $resource)->update(['withdrawn_at' => now()]),
+                'identity.permissions_updated', 'identity.email_updated', 'identity.password_updated' => DB::table('users')->where('id', $resource)->update([
                     'active' => false, 'session_version' => DB::raw('session_version + 1'), 'remember_token' => null,
+                ]),
+                'identity.sessions_revoked' => DB::table('users')->where('id', $resource)->update([
+                    'session_version' => DB::raw('session_version + 1'), 'remember_token' => null,
                 ]),
                 'identity.RecoveryCodeReplaced', 'identity.RecoveryCodesGenerated',
                 'identity.TwoFactorAuthenticationEnabled', 'identity.TwoFactorAuthenticationConfirmed',
-                'identity.TwoFactorAuthenticationDisabled' => DB::table('users')->where('id', $resource)->update([
+                'identity.TwoFactorAuthenticationDisabled', 'identity.email_code_enabled', 'identity.operator_recovery' => DB::table('users')->where('id', $resource)->update([
                     'active' => false, 'session_version' => DB::raw('session_version + 1'), 'remember_token' => null,
                     'two_factor_secret' => null, 'two_factor_recovery_codes' => null, 'two_factor_confirmed_at' => null,
+                    'email_code_confirmed_at' => null,
                 ]),
                 'identity.invite_consumed' => DB::table('editorial_invites')->where('id', $resource)->whereNull('used_at')->update(['used_at' => now()]),
                 'title.published', 'title.withdrawn' => DB::table('titles')->where('id', $resource)->update([

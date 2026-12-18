@@ -8,6 +8,8 @@ use RuntimeException;
 
 final class VodGateway
 {
+    private const LOCAL_UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
+
     public function enabled(): bool
     {
         return (app()->environment('local', 'testing') || (app()->environment('production') && $this->gatewayOrigin() !== null))
@@ -29,7 +31,13 @@ final class VodGateway
 
     public function uploadLimit(): int
     {
-        return $this->provider() === 'local' ? 8 * 1024 * 1024 : max(1, (int) config('cine.vod_upload_max_bytes'));
+        return max(1, (int) config('cine.vod_upload_max_bytes'));
+    }
+
+    public function uploadChunkSize(): ?int
+    {
+        return $this->provider() === 'local' && $this->uploadLimit() > self::LOCAL_UPLOAD_CHUNK_BYTES
+            ? self::LOCAL_UPLOAD_CHUNK_BYTES : null;
     }
 
     public function path(string $scope, string $id, int $expiration, ?string $file = null): string

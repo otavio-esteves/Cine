@@ -5,7 +5,7 @@
 @section('content')
     <h1 id="page-heading" class="sr-only" tabindex="-1">Catálogo</h1>
     @if ($highlights->isNotEmpty())
-        <section class="hero" aria-label="Destaques" aria-roledescription="carrossel" x-data="highlights" @focusin="pause">
+        <section class="hero" aria-label="Destaques" aria-roledescription="carrossel" x-data="highlights" @focusin="pauseOnFocus($event)" @visibilitychange.document="syncVisibility">
             @foreach ($highlights as $index => $title)
                 <article class="hero-slide" data-slide="{{ $index }}" data-highlight-id="{{ $title->id }}" @if ($index > 0) hidden @endif>
                     <div class="hero-art" aria-hidden="true">
@@ -31,7 +31,9 @@
                     <button class="icon" type="button" @click="previous" aria-label="Destaque anterior"><x-icon name="left" /></button>
                     <div class="hero-options">
                         @foreach ($highlights as $title)
-                            <button class="hero-choice" type="button" @click="select($event)" data-highlight-choice="{{ $title->id }}" aria-label="Mostrar {{ $title->name }}"></button>
+                            <button class="hero-choice" type="button" @click="select($event)" @animationend="advance($event)" data-highlight-choice="{{ $title->id }}" aria-label="Mostrar {{ $title->name }}">
+                                <span class="hero-progress" aria-hidden="true"></span>
+                            </button>
                         @endforeach
                     </div>
                     <button class="icon" type="button" @click="next" aria-label="Próximo destaque"><x-icon name="right" /></button>
@@ -60,7 +62,7 @@
                             @if ($collection->art_id)
                                 <a class="collection" href="{{ route('catalog.browse', ['category' => $collection->slug]) }}">
                                     <img src="{{ route('catalog.art', $collection->art_id) }}" alt="" loading="lazy">
-                                    <span class="collection-icon"><x-icon name="grid" /></span><strong>{{ $collection->name }}</strong><x-icon name="right" />
+                                    <span class="collection-icon"><x-genre-icon :slug="$collection->slug" :label="$collection->name" /></span><strong>{{ $collection->name }}</strong><x-icon name="right" />
                                 </a>
                             @endif
                         @endforeach

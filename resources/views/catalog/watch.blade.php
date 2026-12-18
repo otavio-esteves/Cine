@@ -12,7 +12,8 @@
         data-entry="{{ $viewing->id }}" data-legacy="{{ $viewing->legacy_id ?? '' }}">
         <video controls playsinline preload="none" poster="{{ route('catalog.art', $title->active_art_id) }}" aria-labelledby="page-heading"></video>
         <header class="player-heading">
-            <a class="btn player-back" href="{{ route('catalog.title', $title->slug) }}"><x-icon name="arrow" /> Voltar<span class="sr-only"> para a ficha</span></a>
+            @php($return = isset($viewing->season_number) ? route('catalog.title', ['slug' => $title->slug, 'temporada' => $viewing->season_number, 'pagina' => request()->integer('pagina', 1) > 1 ? request()->integer('pagina') : null]).'#episodes-title' : route('catalog.title', $title->slug))
+            <a class="btn player-back" href="{{ $return }}"><x-icon name="arrow" /> Voltar<span class="sr-only"> para a ficha</span></a>
             <h1 id="page-heading" tabindex="-1">{{ $viewing->name }}</h1>
         </header>
         <div class="player-start">

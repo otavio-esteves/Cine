@@ -2,28 +2,40 @@
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.request
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from uuid import UUID, uuid4
 
 
-ROOT = Path("/tmp/cine-vod")
+ROOT = Path(os.environ.get("CINE_VOD_STORAGE_PATH", "/tmp/cine-vod"))
 KEY = os.environ["CINE_VOD_KEY"].encode()
 EVENT_KEY = os.environ["CINE_VOD_EVENT_KEY"].encode()
 WORKER = threading.BoundedSemaphore(1)
-LIMIT = 8 * 1024 * 1024
+CHUNK_LIMIT = 8 * 1024 * 1024
+LIMIT = int(os.environ.get("CINE_VOD_UPLOAD_MAX_BYTES", CHUNK_LIMIT))
+FULL_PLAYBACK = os.environ.get("CINE_VOD_FULL_PLAYBACK") == "true"
+TRANSFER_BUFFER = 64 * 1024
+LIGHT_RENDITIONS = {360: (360, 450), 240: (200, 260), 144: (110, 160)}
 FILES = {
     "index.m3u8": "application/vnd.apple.mpegurl",
     "small.m3u8": "application/vnd.apple.mpegurl",
     "large.m3u8": "application/vnd.apple.mpegurl",
+    "original.m3u8": "application/vnd.apple.mpegurl",
+    "leve.m3u8": "application/vnd.apple.mpegurl",
+    "full-init.mp4": "video/mp4",
+    "leve-init.mp4": "video/mp4",
 }
 
 
@@ -50,14 +62,171 @@ def status(root):
     return json.loads(path.read_text()) if path.exists() else {"state": "waiting"}
 
 
-def convert(root, source):
+def receive(source, destination, length):
+    while length:
+        data = source.read(min(length, TRANSFER_BUFFER))
+        if not data:
+            raise OSError("incomplete")
+        if destination is not None:
+            destination.write(data)
+        length -= len(data)
+
+
+@lru_cache(maxsize=16)
+def segment_bytes(path):
+    return path.read_bytes()
+
+
+def original_hash(source):
     with source.open("rb") as original:
-        checksum = hashlib.file_digest(original, "sha256").hexdigest()
+        return hashlib.file_digest(original, "sha256").hexdigest()
+
+
+def full_playback(root, source, prepared=None):
+    destination = root / "full"
+    if (destination / "index.m3u8").is_file():
+        return
+    with tempfile.TemporaryDirectory(prefix=".full-", dir=root) as temporary:
+        output = Path(temporary) / "full"
+        if prepared is not None:
+            shutil.copytree(prepared, output, copy_function=os.link)
+        else:
+            output.mkdir()
+            package_full_video(source, output)
+        output.rename(destination)
+
+
+def package_full_video(source, output):
+    metadata = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-f", "mov",
+        "-show_entries", "stream=codec_type,codec_name,profile,pix_fmt,channels:format=duration",
+        "-of", "json", str(source),
+    ], timeout=30))
+    tracks = metadata.get("streams", [])
+    video = next((track for track in tracks if track["codec_type"] == "video"), None)
+    if video is None:
+        raise ValueError("O original não contém uma faixa de vídeo.")
+    audio = next((track for track in tracks if track["codec_type"] == "audio"), None)
+    if video.get("codec_name") == "h264" and video.get("pix_fmt") in ("yuv420p", "yuvj420p"):
+        video_options = ["-c:v", "copy"]
+    else:
+        video_options = [
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-pix_fmt", "yuv420p",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-threads:v", "1",
+            "-force_key_frames", "expr:gte(t,n_forced*4)",
+        ]
+    if audio is None or (audio.get("codec_name") == "aac" and audio.get("profile") == "LC"):
+        audio_options = ["-c:a", "copy"]
+    else:
+        audio_options = ["-c:a", "aac", "-b:a", "384k" if audio.get("channels", 2) > 2 else "192k"]
+    try:
+        duration = float(metadata.get("format", {}).get("duration", 0))
+    except (TypeError, ValueError):
+        duration = 0
+    timeout = max(180, duration * 2 + 120) if math.isfinite(duration) and duration > 0 else 86400
+    subprocess.run([
+        "ffmpeg", "-nostdin", "-loglevel", "error", "-max_alloc", "67108864", "-threads", "1",
+        "-protocol_whitelist", "file,pipe", "-f", "mov", "-i", str(source), "-map", "0:v:0", "-map", "0:a:0?",
+        *video_options, *audio_options, "-f", "hls", "-hls_time", "4", "-hls_playlist_type", "vod",
+        "-hls_segment_type", "fmp4", "-hls_flags", "independent_segments",
+        "-hls_fmp4_init_filename", "full-init.mp4", "-hls_segment_filename", str(output / "full-%06d.m4s"),
+        str(output / "index.m3u8"),
+    ], check=True, timeout=timeout)
+    playlist = (output / "index.m3u8").read_text()
+    if "#EXTINF:" not in playlist or "#EXT-X-ENDLIST" not in playlist:
+        raise ValueError("A versão completa não gerou uma playlist válida.")
+
+
+def playback_video(playlist):
+    probe = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", "-protocol_whitelist", "file,crypto,data", "-select_streams", "v:0",
+        "-show_entries", "stream=width,height,start_time:format=duration", "-of", "json", str(playlist),
+    ], timeout=30))
+    return probe["streams"][0], float(probe["format"]["duration"])
+
+
+def playlist_segments(playlist):
+    text = playlist.read_text()
+    if "#EXT-X-ENDLIST" not in text:
+        raise ValueError("A versão de reprodução ainda não está completa.")
+    return [(float(duration), (playlist.parent / filename).stat().st_size)
+            for duration, filename in re.findall(r"(?m)^#EXTINF:([0-9.]+),[^\n]*\n([a-z]+-[0-9]{6}\.m4s)$", text)]
+
+
+def variant_line(segments, video, name):
+    peak = math.ceil(max(size * 8 / duration for duration, size in segments))
+    average = math.ceil(sum(size * 8 for _, size in segments) / sum(duration for duration, _ in segments))
+    return f"#EXT-X-STREAM-INF:BANDWIDTH={peak},AVERAGE-BANDWIDTH={average},RESOLUTION={video['width']}x{video['height']}\n{name}\n"
+
+
+def adaptive_playback(root, prepared=None):
+    full = root / "full"
+    destination = full / "adaptive"
+    if (destination / "index.m3u8").is_file():
+        return
+    original = full / "index.m3u8"
+    video, duration = playback_video(original)
+    height = next((target for target in LIGHT_RENDITIONS if target < video["height"]), None)
+    if height is None:
+        return
+
+    with tempfile.TemporaryDirectory(prefix=".adaptive-", dir=full) as temporary:
+        output = Path(temporary) / "adaptive"
+        reusable = prepared / "adaptive" if prepared is not None else None
+        if reusable is not None and (reusable / "index.m3u8").is_file():
+            shutil.copytree(reusable, output, copy_function=os.link)
+        else:
+            output.mkdir()
+            package_light_video(original, output, video, duration, height)
+        output.rename(destination)
+
+
+def package_light_video(original, output, video, duration, height):
+    threads = os.environ.get("CINE_VOD_RENDITION_THREADS", "1")
+    device = os.environ.get("CINE_VOD_VAAPI_DEVICE")
+    if device:
+        width = max(2, round(video["width"] * height / video["height"] / 2) * 2)
+        decoder = ["-vaapi_device", device, "-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi"]
+        encoder = ["-vf", f"scale_vaapi=w={width}:h={height}:format=nv12", "-c:v", "h264_vaapi"]
+    else:
+        decoder = ["-threads", threads]
+        encoder = ["-vf", f"scale=-2:{height}:flags=fast_bilinear", "-pix_fmt", "yuv420p",
+                   "-c:v", "libx264", "-preset", "ultrafast", "-threads:v", threads, "-sc_threshold", "0"]
+    light = output / "leve.m3u8"
+    bitrate, maximum = LIGHT_RENDITIONS[height]
+    subprocess.run([
+        "ffmpeg", "-nostdin", "-loglevel", "error", "-max_alloc", "67108864", *decoder,
+        "-protocol_whitelist", "file,crypto,data", "-copyts", "-i", str(original),
+        "-map", "0:v:0", "-map", "0:a:0?", *encoder, "-c:a", "copy", "-g", "2400", "-bf", "0",
+        "-force_key_frames", "source", "-fps_mode", "passthrough", "-enc_time_base:v", "-1",
+        "-b:v", f"{bitrate}k", "-maxrate", f"{maximum}k", "-bufsize", f"{2 * maximum}k",
+        "-f", "hls", "-hls_time", "4", "-hls_playlist_type", "vod",
+        "-hls_segment_type", "fmp4", "-hls_flags", "independent_segments",
+        "-hls_fmp4_init_filename", "leve-init.mp4", "-hls_segment_filename", str(output / "leve-%06d.m4s"),
+        str(light),
+    ], check=True, timeout=max(180, duration * 2 + 120))
+    reference, alternative = playlist_segments(original), playlist_segments(light)
+    light_video, _ = playback_video(light)
+    drift = float(video["start_time"]) - float(light_video["start_time"])
+    if not reference or len(reference) != len(alternative) or abs(drift) > 0.085:
+        raise ValueError("As versões de reprodução não têm a mesma linha do tempo.")
+    for (source_length, _), (light_length, _) in zip(reference, alternative):
+        drift += source_length - light_length
+        if abs(drift) > 0.085:
+            raise ValueError("Os segmentos das duas qualidades não estão alinhados.")
+    (output / "index.m3u8").write_text(
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n"
+        + variant_line(alternative, light_video, "leve.m3u8")
+        + variant_line(reference, video, "original.m3u8"),
+    )
+
+
+def preview(root, source):
     for label, size in (("small", "192:108"), ("large", "384:216")):
         subprocess.run([
             "ffmpeg", "-nostdin", "-loglevel", "error", "-max_alloc", "67108864",
             "-protocol_whitelist", "file,pipe", "-f", "mov", "-i", str(source), "-t", "120",
-            "-map", "0:v:0", "-map", "0:a:0?", "-vf", f"scale={size}:force_original_aspect_ratio=decrease",
+            "-map", "0:v:0", "-map", "0:a:0?", "-vf", f"scale={size}:force_original_aspect_ratio=decrease:force_divisible_by=2",
             "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1",
             "-g", "30", "-keyint_min", "30", "-sc_threshold", "0", "-c:a", "aac", "-b:a", "64k",
             "-f", "hls", "-hls_time", "1", "-hls_playlist_type", "vod",
@@ -68,7 +237,36 @@ def convert(root, source):
         "#EXT-X-STREAM-INF:BANDWIDTH=280000\nsmall.m3u8\n"
         "#EXT-X-STREAM-INF:BANDWIDTH=560000\nlarge.m3u8\n"
     )
+
+
+def convert(root, source):
+    checksum = original_hash(source)
+    if FULL_PLAYBACK:
+        full_playback(root, source)
+    else:
+        preview(root, source)
     stage(root, "processed", checksum)
+    if FULL_PLAYBACK:
+        try:
+            adaptive_playback(root)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f"Não foi possível gerar a qualidade leve: {error}", file=sys.stderr)
+
+
+def prepare_existing_full_playback(versions):
+    roots = [asset(version) for version in versions] if versions else sorted(ROOT.iterdir())
+    prepared = {}
+    for root in roots:
+        if root is None or asset(root.name) is None or status(root)["state"] != "processed":
+            continue
+        source = root / "source.mp4"
+        checksum = status(root)["sha256"]
+        if not checksum or original_hash(source) != checksum:
+            raise ValueError(f"O original de {root.name} difere do arquivo processado.")
+        full_playback(root, source, prepared.get(checksum))
+        adaptive_playback(root, prepared.get(checksum))
+        prepared[checksum] = root / "full"
+        print(f"Reprodução completa preparada para {root.name}.", flush=True)
 
 
 def notify(version):
@@ -88,7 +286,7 @@ def notify(version):
 def finish(root, source):
     try:
         convert(root, source)
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, ValueError, subprocess.SubprocessError):
         stage(root, "failed")
     finally:
         notify(root.name)
@@ -99,13 +297,16 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_args):
         pass  # Authorization material lives in the local delivery path.
 
-    def packet(self, code, body=b"", content_type="application/json"):
+    def packet_headers(self, code, length, content_type):
         self.send_response(code)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", "no-store, private")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
+
+    def packet(self, code, body=b"", content_type="application/json"):
+        self.packet_headers(code, len(body), content_type)
         if body:
             self.wfile.write(body)
 
@@ -135,13 +336,25 @@ class Handler(BaseHTTPRequestHandler):
             return
         name = parts[4]
         mime = FILES.get(name)
-        if mime is None and re.fullmatch(r"(small|large)-[0-9]{4}\.ts", name):
+        segment = re.fullmatch(r"(?:full|leve)-[0-9]{6}\.m4s", name) is not None
+        if segment:
+            mime = "video/iso.segment"
+        elif mime is None and re.fullmatch(r"(small|large)-[0-9]{4}\.ts", name):
             mime = "video/mp2t"
-        if mime is None or status(root)["state"] != "processed" or not (root / name).is_file():
+        path = root / name
+        if name == "index.m3u8" and (root / "full" / "adaptive" / name).is_file():
+            path = root / "full" / "adaptive" / name
+        elif name == "original.m3u8":
+            path = root / "full" / "index.m3u8"
+        elif name.startswith("leve"):
+            path = root / "full" / "adaptive" / name
+        elif name.startswith("full-") or (name == "index.m3u8" and (root / "full" / name).is_file()):
+            path = root / "full" / name
+        if mime is None or status(root)["state"] != "processed" or not path.is_file():
             self.packet(404)
             return
-        auth = urllib.request.Request(f"http://web:8080/__cine/vod/allowed/{root.name}",
-                                      headers={"Authorization": "Bearer " + KEY.decode()})
+        headers = {"Authorization": "Bearer " + KEY.decode()}
+        auth = urllib.request.Request(f"http://web:8080/__cine/vod/allowed/{root.name}", headers=headers)
         try:
             with urllib.request.urlopen(auth, timeout=3) as response:
                 if response.status != 204:
@@ -150,7 +363,16 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             self.packet(404)
             return
-        self.packet(200, (root / name).read_bytes(), mime)
+        if segment:
+            with path.open("rb") as payload:
+                self.packet_headers(200, path.stat().st_size, mime)
+                try:
+                    shutil.copyfileobj(payload, self.wfile, length=TRANSFER_BUFFER)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            return
+        payload = segment_bytes(path) if mime == "video/mp2t" else path.read_bytes()
+        self.packet(200, payload, mime)
 
     def do_PUT(self):
         parts = self.path.removeprefix("/").split("/")
@@ -159,37 +381,108 @@ class Handler(BaseHTTPRequestHandler):
             self.packet(404)
             return
         length = self.headers.get("Content-Length", "")
-        if not length.isdecimal() or not 1 <= int(length) <= LIMIT or self.headers.get_content_type() != "video/mp4":
+        if (not re.fullmatch(r"[0-9]{1,10}", length) or not 1 <= int(length) <= min(LIMIT, CHUNK_LIMIT)
+                or self.headers.get_content_type() != "video/mp4"):
             self.packet(422)
             return
         if not WORKER.acquire(blocking=False):
             self.packet(429)
             return
+        source = None
+        try:
+            self.connection.settimeout(15)
+            content_range = self.headers.get("Content-Range")
+            if content_range is None:
+                code, source = self.receive_original(root, int(length))
+            else:
+                code, source = self.receive_chunk(root, int(length), content_range)
+            if source is not None:
+                try:
+                    threading.Thread(target=finish, args=(root, source), daemon=True).start()
+                except RuntimeError:
+                    source = None
+                    stage(root, "failed")
+                    code = 503
+        finally:
+            if source is None:
+                WORKER.release()
+        self.packet(code)
+
+    def receive_original(self, root, length):
         try:
             root.mkdir(mode=0o700)
         except FileExistsError:
-            WORKER.release()
-            self.packet(409)
-            return
+            return 409, None
         source = root / "source.mp4"
         try:
-            self.connection.settimeout(15)
             with source.open("xb") as stream:
-                remaining = int(length)
-                while remaining:
-                    data = self.rfile.read(min(remaining, 64 * 1024))
-                    if not data:
-                        raise OSError("incomplete")
-                    stream.write(data)
-                    remaining -= len(data)
+                receive(self.rfile, stream, length)
             stage(root, "processing")
         except OSError:
-            stage(root, "failed")
-            WORKER.release()
-            self.packet(422)
-            return
-        threading.Thread(target=finish, args=(root, source), daemon=True).start()
-        self.packet(202)
+            shutil.rmtree(root)
+            return 422, None
+        return 202, source
+
+    def receive_chunk(self, root, length, content_range):
+        bounds = re.fullmatch(r"bytes ([0-9]{1,10})-([0-9]{1,10})/([0-9]{1,10})", content_range)
+        upload_id = self.headers.get("Upload-Id", "")
+        if bounds is None or asset(upload_id) is None or LIMIT <= CHUNK_LIMIT:
+            return 422, None
+        start, end, total = map(int, bounds.groups())
+        if (not 0 <= start <= end < total <= LIMIT or start % CHUNK_LIMIT != 0
+                or end - start + 1 != length or length != min(CHUNK_LIMIT, total - start)):
+            return 422, None
+
+        name = f"{upload_id}-{total}"
+        source = root / "source.mp4"
+        completed = root / "upload-id"
+        partial = root / f"{name}.part"
+        try:
+            state = status(root)["state"]
+            if state != "waiting" or source.exists():
+                if (state in ("processing", "processed") and end + 1 == total
+                        and completed.exists() and completed.read_text() == name):
+                    receive(self.rfile, None, length)
+                    return 202, None
+                return 409, None
+            if start == 0 and not partial.exists():
+                stale_before = time.time() - 3600
+                for part in ROOT.glob("*/*.part"):
+                    if part.parent == root or part.stat().st_mtime < stale_before:
+                        part.unlink()
+                space = total * (2 if FULL_PLAYBACK else 1) + 256 * 1024 * 1024
+                if shutil.disk_usage(ROOT).free < space:
+                    return 507, None
+                root.mkdir(mode=0o700, exist_ok=True)
+                partial.touch(exist_ok=False)
+            if not partial.exists():
+                return 409, None
+            offset = partial.stat().st_size
+            if offset < start:
+                return 409, None
+            if offset < end + 1:
+                with partial.open("r+b") as stream:
+                    stream.seek(start)
+                    try:
+                        receive(self.rfile, stream, length)
+                        stream.flush()
+                    except OSError:
+                        stream.truncate(start)
+                        raise
+            else:
+                receive(self.rfile, None, length)
+            if end + 1 < total:
+                return 204, None
+            completed.write_text(name)
+            partial.replace(source)
+            try:
+                stage(root, "processing")
+            except OSError:
+                source.replace(partial)
+                raise
+            return 202, source
+        except OSError:
+            return 503, None
 
 
 def fixture(version):
@@ -207,14 +500,27 @@ def fixture(version):
 
 
 def restore_original(version, expected_hash):
-    data = sys.stdin.buffer.read(LIMIT + 1)
     root = asset(version)
-    if root is None or not data or len(data) > LIMIT or hashlib.sha256(data).hexdigest() != expected_hash:
+    if root is None:
         raise ValueError("Invalid restored original")
     root.mkdir(mode=0o700)
     source = root / "source.mp4"
-    source.write_bytes(data)
-    convert(root, source)
+    try:
+        digest = hashlib.sha256()
+        length = 0
+        with source.open("xb") as destination:
+            while data := sys.stdin.buffer.read(TRANSFER_BUFFER):
+                length += len(data)
+                if length > LIMIT:
+                    raise ValueError("Invalid restored original")
+                digest.update(data)
+                destination.write(data)
+        if length == 0 or digest.hexdigest() != expected_hash:
+            raise ValueError("Invalid restored original")
+        convert(root, source)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        shutil.rmtree(root)
+        raise
 
 
 if __name__ == "__main__":
@@ -224,5 +530,7 @@ if __name__ == "__main__":
             fixture(version)
     elif len(sys.argv) == 4 and sys.argv[1] == "restore-original":
         restore_original(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) > 1 and sys.argv[1] == "prepare-full":
+        prepare_existing_full_playback(sys.argv[2:])
     else:
         ThreadingHTTPServer(("0.0.0.0", 8099), Handler).serve_forever()

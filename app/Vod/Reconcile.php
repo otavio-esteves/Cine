@@ -57,8 +57,8 @@ final class Reconcile
             if ($matched !== 1) {
                 return;
             }
-            DB::table('media_versions')->where('id', $version->id)->where('state', 'uploading')->where('rights_state', '!=', 'revoked')
-                ->update(['state' => $status['state'], 'sha256' => $status['sha256'] ?? null, 'updated_at' => now()]);
+            DB::table('media_versions')->where('id', $version->id)->where('state', 'uploading')
+                ->update(['state' => $status['state'] === 'processed' ? 'ready' : 'failed', 'sha256' => $status['sha256'] ?? null, 'updated_at' => now()]);
             DB::table('vod_events')->where('version_id', $version->id)->whereNull('processed_at')->update(['processed_at' => now()]);
             Audit::record(null, 'vod.'.$status['state'], $version->id);
         });

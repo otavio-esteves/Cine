@@ -19,32 +19,29 @@ use Symfony\Component\HttpFoundation\Response;
 
 final class VodController
 {
-    public function watch(string $slug, Catalog $catalog, VodGateway $vod, Playback $playback, ?string $episode = null): View
+    public function watch(Request $request, string $slug, Catalog $catalog, VodGateway $vod, Playback $playback, ?string $episode = null): View
     {
         abort_unless($vod->enabled(), 404);
         $title = $catalog->title($slug);
         $viewing = $episode === null
             ? $title
-            : $catalog->episodes()->where('episodes.id', $episode)->where('seasons.title_id', $title->id)->first(['episodes.*']);
+            : $catalog->episodes()->where('episodes.id', $episode)->where('seasons.title_id', $title->id)->first(['episodes.*', 'seasons.number as season_number']);
         $media = $viewing?->active_video_id === null ? null : $playback->publicVersion($viewing->active_video_id, $catalog);
         abort_if($media === null || ! $vod->supports($media->provider), 404);
 
         return view('catalog.watch', compact('title', 'viewing'));
     }
 
-    public function authorizePlayback(string $version, Catalog $catalog, VodGateway $vod, Playback $playback): JsonResponse
+    public function authorizePlayback(Request $request, string $version, Catalog $catalog, VodGateway $vod, Playback $playback): JsonResponse
     {
         abort_unless($vod->enabled(), 404);
         $media = $playback->publicVersion($version, $catalog);
         abort_if($media === null || ! $vod->supports($media->provider), 404);
-        $expiration = $playback->expiration($media);
-        abort_if($expiration <= now()->timestamp, 404);
-        $track = CaptionTrack::available($version)->first(['rights_until']);
-        $captionExpiration = $track?->rights_until === null ? $expiration : min($expiration, strtotime($track->rights_until));
-        $tracks = $track === null ? [] : [[
+        $expiration = now()->addSeconds(120)->timestamp;
+        $tracks = CaptionTrack::available($version)->exists() ? [[
             'language' => 'pt-BR', 'label' => 'Português',
-            'url' => URL::temporarySignedRoute('playback.captions', now()->setTimestamp($captionExpiration), ['version' => $version], absolute: false),
-        ]];
+            'url' => URL::temporarySignedRoute('playback.captions', now()->setTimestamp($expiration), ['version' => $version], absolute: false),
+        ]] : [];
 
         return response()->json([
             'versionId' => $version, 'expiresAt' => gmdate('Y-m-d\TH:i:s\Z', $expiration),
@@ -69,16 +66,19 @@ final class VodController
         DB::transaction(function () use ($title, $version, $publication, $actor, $vod): void {
             $publication->lockTitle($title);
             $media = $publication->version($title, $version);
-            abort_unless($media->kind === 'video' && $media->provider === $vod->provider() && $media->rights_state !== 'revoked' && in_array($media->state, ['pending', 'uploading'], true), 409);
+            abort_unless($media->kind === 'video' && $media->provider === $vod->provider() && in_array($media->state, ['pending', 'uploading'], true), 409);
             if ($media->state === 'pending') {
                 DB::table('media_versions')->where('id', $version)->update(['state' => 'uploading', 'external_id' => $version]);
                 DB::table('ingestions')->insert(['version_id' => $version, 'state' => 'pending', 'created_at' => now(), 'next_attempt_at' => now()]);
                 Audit::record($actor, 'vod.upload_authorized', $version);
             }
         });
-        $time = now()->addMinutes(10)->timestamp;
+        $chunkSize = $vod->uploadChunkSize();
+        $time = now()->addMinutes($chunkSize === null ? 10 : 60)->timestamp;
 
-        return response()->json(['url' => $vod->path('upload', $version, $time), 'maxBytes' => $vod->uploadLimit()])
+        return response()->json([
+            'url' => $vod->path('upload', $version, $time), 'maxBytes' => $vod->uploadLimit(),
+        ] + ($chunkSize === null ? [] : ['chunkBytes' => $chunkSize]))
             ->header('Cache-Control', 'no-store, private');
     }
 

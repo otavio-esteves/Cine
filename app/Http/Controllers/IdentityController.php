@@ -15,9 +15,9 @@ use Illuminate\Validation\Rules\Password;
 
 final class IdentityController
 {
-    public function security(): View
+    public function security(Request $request): View
     {
-        return view('auth.security');
+        return view('auth.security', ['user' => $request->user()]);
     }
 
     public function accounts(): View

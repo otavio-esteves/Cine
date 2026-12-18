@@ -16,8 +16,15 @@ test('busca, ficha, foco, links antigos e lista local no Laravel', { skip: !env.
         await page.getByRole('button', { name: 'Adicionar à minha lista' }).click();
         await page.goBack();
         await page.waitForFunction(() => globalThis.document.activeElement?.textContent.includes('Estação das Orquídeas'));
+        const unavailable = '10000000-0000-4000-8000-000000000099';
+        await page.evaluate(id => {
+            const saved = JSON.parse(globalThis.localStorage.getItem('cine.list'));
+            globalThis.localStorage.setItem('cine.list', JSON.stringify([...saved, id]));
+        }, unavailable);
         await page.getByRole('link', { name: 'Minha lista' }).click();
         await page.getByRole('link', { name: 'Estação das Orquídeas' }).waitFor();
+        assert.equal(await page.locator('[data-library-items] > li').count(), 1);
+        assert.ok(await page.evaluate(id => JSON.parse(globalThis.localStorage.getItem('cine.list')).includes(id), unavailable));
         await page.getByRole('button', { name: 'Limpar dados deste dispositivo' }).click();
         await page.getByText('Sua lista está vazia.').waitFor();
         await page.goto('/#titulo/fixture-estacao');
@@ -46,6 +53,49 @@ test('busca, ficha, foco, links antigos e lista local no Laravel', { skip: !env.
         await mobile.getByRole('link', { name: 'Explorar' }).click();
         await page.getByRole('heading', { name: 'Explorar' }).waitFor();
         assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390);
+    } finally {
+        await browser.close();
+    }
+});
+
+test('a barra dos destaques acompanha a rotação e pausa durante a interação', { skip: !env.CINE_CATALOG_AUDIT_URL }, async () => {
+    const browser = await chromium.launch();
+    try {
+        const page = await browser.newPage({ baseURL: env.CINE_CATALOG_AUDIT_URL, reducedMotion: 'no-preference' });
+        await page.goto('/');
+        const hero = page.locator('.hero');
+        const active = hero.locator('.hero-choice[aria-current]');
+        const progress = active.locator('.hero-progress');
+        const outside = page.getByRole('link', { name: 'cinne, início' }).first();
+        await outside.hover();
+        await progress.waitFor();
+        const first = await active.getAttribute('data-highlight-choice');
+        assert.equal(await progress.evaluate(element => element.getAnimations()[0].effect.getTiming().duration), 15000);
+
+        await hero.locator('[data-slide]:visible h2').hover();
+        const paused = await progress.evaluate(element => {
+            const animation = element.getAnimations()[0];
+            return { state: animation.playState, time: animation.currentTime };
+        });
+        assert.equal(paused.state, 'paused');
+        await outside.hover();
+        await page.waitForFunction(time => globalThis.document.querySelector('.hero-choice[aria-current] .hero-progress')
+            .getAnimations()[0]?.currentTime > time + 30, paused.time);
+
+        await hero.getByRole('button', { name: 'Pausar destaques' }).click();
+        await progress.waitFor({ state: 'hidden' });
+        await hero.getByRole('button', { name: 'Iniciar destaques' }).click();
+        await outside.hover();
+        await progress.evaluate(element => element.getAnimations()[0].finish());
+        await page.waitForFunction(id => globalThis.document.querySelector('.hero-choice[aria-current]')?.dataset.highlightChoice !== id, first);
+        await progress.waitFor();
+        assert.equal(await progress.evaluate(element => element.getAnimations()[0].playState), 'running');
+
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await page.reload();
+        await hero.locator('[data-highlight-controls]').waitFor();
+        assert.equal(await hero.getAttribute('data-rotating'), null);
+        await progress.waitFor({ state: 'hidden' });
     } finally {
         await browser.close();
     }

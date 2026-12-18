@@ -12,7 +12,7 @@ final class ConfirmedSecondFactor
     public function handle(Request $request, Closure $next): Response
     {
         $user = $request->user();
-        if (! $user instanceof User || $user->two_factor_confirmed_at === null || $user->two_factor_secret === null) {
+        if (! $user instanceof User || ! $user->hasConfirmedSecondFactor()) {
             return redirect()->route('identity.security');
         }
         abort_if($user->roles === [], 403);

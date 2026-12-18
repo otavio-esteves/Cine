@@ -3,6 +3,7 @@
 namespace App\Editorial;
 
 use App\Catalog\Catalog;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use stdClass;
 
@@ -16,24 +17,63 @@ final class Publication
         return $title;
     }
 
-    public function publishTitle(int $actor, string $titleId, int $revision, string $artId, ?string $videoId): void
+    /** @return array{cover: ?stdClass, video: ?stdClass, pending: list<string>} */
+    public function options(stdClass $title, ?string $artId = null, ?string $videoId = null): array
     {
-        DB::transaction(function () use ($actor, $titleId, $revision, $artId, $videoId): void {
+        $cover = $this->latest(AvailableMedia::query('art')->where('title_id', $title->id), $title->active_art_id, $artId);
+        $film = $title->type === 'film';
+        $videos = AvailableMedia::query('video');
+        if ($film) {
+            $videos->where('title_id', $title->id);
+            $video = $this->latest(clone $videos, $title->active_video_id, $videoId);
+            if ($videoId === null && $video?->sha256 !== null && $title->active_video_id !== null && $video->id !== $title->active_video_id) {
+                $video = $videos->where('id', $title->active_video_id)->where('sha256', $video->sha256)->first() ?? $video;
+            }
+        } else {
+            $video = $videos->whereIn('id', app(Catalog::class)->episodes()->where('seasons.title_id', $title->id)->select('episodes.active_video_id'))->first();
+        }
+
+        $pending = [];
+        if ($cover === null) {
+            $pending[] = 'Anexe uma capa.';
+        }
+        if ($video === null) {
+            $pending[] = $film ? 'Envie um vídeo e aguarde o processamento.' : 'Publique ao menos um episódio.';
+        }
+
+        return compact('cover', 'video', 'pending');
+    }
+
+    private function latest(Builder $query, ?string $active, ?string $requested): ?stdClass
+    {
+        return $query->when($requested !== null, fn (Builder $query) => $query->where('id', $requested))
+            ->orderByRaw('created_at DESC NULLS LAST')
+            ->when($active !== null, fn (Builder $query) => $query->orderByRaw('id = ? DESC', [$active]))
+            ->orderBy('id')
+            ->first(['id', 'source_ref', 'sha256']);
+    }
+
+    public function publishTitle(int $actor, string $titleId, int $revision, ?string $artId = null, ?string $videoId = null): string
+    {
+        return DB::transaction(function () use ($actor, $titleId, $revision, $artId, $videoId): string {
             $title = $this->lockTitle($titleId);
             abort_unless($title->revision === $revision, 409);
-            $art = MediaRights::eligible('art')->where('title_id', $titleId)->where('id', $artId)->first();
-            abort_if($art === null || trim($title->art_alt) === '', 422, 'Selecione uma arte aprovada e informe seu texto alternativo.');
-            if ($title->type === 'film') {
-                abort_unless($title->duration_seconds > 0 && MediaRights::eligible('video')->where('title_id', $titleId)->where('id', $videoId)->exists(), 422, 'Selecione uma versão de vídeo aprovada.');
-            } else {
-                abort_unless(app(Catalog::class)->episodes()->where('seasons.title_id', $titleId)->exists(), 422, 'Publique ao menos um episódio elegível.');
-                $videoId = null;
-            }
+            $options = $this->options($title, $artId, $videoId);
+            abort_if($options['cover'] === null || $options['video'] === null, 422, implode(' ', $options['pending']));
+            $artId = $options['cover']->id;
+            $videoId = $title->type === 'film' ? $options['video']->id : null;
+
             DB::table('titles')->where('id', $titleId)->update([
                 'active_art_id' => $artId, 'active_video_id' => $videoId, 'art_url' => null,
-                'art_approved' => true, 'published_at' => now(), 'withdrawn_at' => null, 'revision' => $revision + 1,
+                'published_at' => now(), 'withdrawn_at' => null, 'revision' => $revision + 1,
             ]);
             Audit::record($actor, 'title.published', $titleId, ['art' => $artId, 'video' => $videoId, 'revision' => $revision + 1]);
+
+            if ($title->published_at === null || $title->withdrawn_at !== null) {
+                return 'Obra publicada.';
+            }
+
+            return $title->active_art_id !== $artId ? 'Publicação atualizada com a nova capa.' : 'Publicação atualizada.';
         });
     }
 
@@ -55,7 +95,8 @@ final class Publication
             abort_unless($episode->revision === $revision, 409);
             $values = ['withdrawn_at' => now(), 'revision' => $revision + 1];
             if ($version !== null) {
-                abort_unless($episode->duration_seconds > 0 && MediaRights::eligible('video')->where('episode_id', $episodeId)->where('id', $version)->exists(), 422);
+                $video = AvailableMedia::query('video')->where('episode_id', $episodeId)->where('id', $version);
+                abort_unless($video->exists(), 422, 'Aguarde o processamento do vídeo.');
                 abort_unless(DB::table('seasons')->where('id', $episode->season_id)->where('published_at', '<=', now())->whereNull('withdrawn_at')->exists(), 422, 'Publique a temporada antes do episódio.');
                 $values = ['active_video_id' => $version, 'published_at' => now(), 'withdrawn_at' => null, 'revision' => $revision + 1];
             }

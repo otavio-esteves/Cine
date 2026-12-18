@@ -16,7 +16,7 @@ final class ActiveAccount
         $session = $request->session();
         if ($user instanceof User && (
             ! $user->active || $session->get('identity.version') !== $user->session_version
-            || ($user->two_factor_confirmed_at !== null && $session->get('identity.mfa') !== [$user->id, $user->session_version])
+            || ($user->hasConfirmedSecondFactor() && $session->get('identity.mfa') !== [$user->id, $user->session_version])
         )) {
             Auth::logout();
             $session->invalidate();

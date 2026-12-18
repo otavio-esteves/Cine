@@ -9,9 +9,7 @@ final class CaptionTrack
 {
     public static function available(string $version): Builder
     {
-        return DB::table('caption_tracks')->where('version_id', $version)
-            ->whereNotNull('reviewed_at')->whereNotNull('rights_ref')->whereNull('revoked_at')
-            ->where(fn (Builder $query) => $query->whereNull('rights_until')->orWhere('rights_until', '>', now()));
+        return DB::table('caption_tracks')->where('version_id', $version)->whereNull('withdrawn_at');
     }
 
     public static function normalize(string $content): ?string

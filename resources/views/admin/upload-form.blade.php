@@ -1,0 +1,40 @@
+@php
+    $locked = isset($record->published_at) && !$record->withdrawn_at;
+    $series = ($record->type ?? 'film') === 'series';
+    $videoAllowed = $vod->enabled() && (!$series || $episodes->isNotEmpty());
+    $maxBytes = $vod->uploadLimit();
+    $videoLimit = $maxBytes >= 1073741824 ? number_format($maxBytes / 1073741824, 1, ',', '.').' GiB' : number_format($maxBytes / 1048576, 1, ',', '.').' MiB';
+@endphp
+<form data-editorial-upload data-max-bytes="{{ $maxBytes }}" action="{{ $action }}" method="post" enctype="multipart/form-data" class="editorial-form editorial-file-form">
+    @csrf
+    @isset($record)<input type="hidden" name="revision" value="{{ $record->revision }}">@endisset
+    <div class="editorial-form-grid editorial-form-grid-two">
+        <label>Título <input name="name" required maxlength="255" value="{{ old('name', $record->name ?? '') }}" @readonly($locked)></label>
+        <label>Slug <input name="slug" required maxlength="120" pattern="[a-z0-9]+(-[a-z0-9]+)*" value="{{ old('slug', $record->slug ?? '') }}" @readonly($locked)></label>
+        <label class="editorial-field-full">Gênero <input name="categories" maxlength="320" value="{{ old('categories', $categoryText ?? '') }}" @readonly($locked)></label>
+        <label class="editorial-field-full">Observações <textarea name="editorial_notes" maxlength="2048" rows="3">{{ old('editorial_notes', $record->editorial_notes ?? '') }}</textarea></label>
+        @if ($series && $videoAllowed)
+            <label class="editorial-field-full">Episódio <select name="episode_id">
+                <option value="">Selecione para anexar um vídeo</option>
+                @foreach ($episodes as $episode)
+                    <option value="{{ $episode->id }}" @selected(old('episode_id', request()->query('episode')) === $episode->id)>{{ $episode->season_number }}.{{ $episode->number }} · {{ $episode->name }}</option>
+                @endforeach
+            </select></label>
+        @endif
+        <label>Anexar capa <input type="file" name="image" accept="image/png,image/jpeg,image/webp">
+            <small>PNG, JPEG ou WebP, até 768 KiB.</small>
+        </label>
+        <label>Anexar vídeo <input type="file" data-video-file accept="video/mp4,.mp4" @disabled(!$videoAllowed)>
+            @if ($videoAllowed)
+                <small>MP4, até {{ $videoLimit }}.</small>
+            @elseif ($vod->enabled())
+                <small><a href="#temporadas">Adicione um episódio</a> para anexar o vídeo.</small>
+            @else
+                <small>Envio de vídeo indisponível.</small>
+            @endif
+        </label>
+    </div>
+    <button class="btn primary" type="submit"><span>Salvar ficha</span></button>
+    <a data-saved-work hidden>Ver obra salva</a>
+    <p role="status"></p>
+</form>

@@ -1,11 +1,17 @@
 <?php
 
+use App\Mail\EmailChangeNotice;
+use App\Mail\SignInCode;
 use App\Models\User;
 use Database\Seeders\AuditCatalogSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Str;
+use PragmaRX\Google2FA\Google2FA;
 
 uses(DatabaseTransactions::class);
 
@@ -42,15 +48,375 @@ it('exige o segundo fator no login e consome código de recuperação uma vez', 
     $user = editorialUser(['editor']);
     $this->post('/login', ['email' => $user->email, 'password' => 'senha-sintetica-de-auditoria'])->assertRedirect('/two-factor-challenge');
     $this->assertGuest();
-    $this->post('/two-factor-challenge', ['recovery_code' => 'codigo-de-recuperacao-sintetico'])->assertRedirect('/admin');
+    $this->get('/')->assertOk()->assertDontSee('Painel editorial');
+    $this->post('/two-factor-challenge', ['recovery_code' => 'codigo-de-recuperacao-sintetico'])->assertRedirect('/conta');
     $this->assertAuthenticatedAs($user);
+    $this->get('/')->assertOk()->assertSeeInOrder(['header-action header-editorial', 'header-action header-account']);
+    $this->get('/conta')->assertOk()->assertSee($user->email)->assertSee('Verificação em duas etapas ativa')->assertSee('Painel editorial');
     $this->get('/admin')->assertOk();
     expect($user->fresh()->recoveryCodes())->not->toContain('codigo-de-recuperacao-sintetico');
     $this->post('/logout')->assertRedirect();
     $this->assertGuest();
 });
 
-it('bloqueia substituição sem revisão, detecta revisão desatualizada e efetiva revogação', function () {
+it('descarta a confirmação pendente quando a versão da conta muda ou o prazo termina', function () {
+    $user = editorialUser(['editor']);
+    $credentials = ['email' => $user->email, 'password' => 'senha-sintetica-de-auditoria'];
+    $this->post('/login', $credentials)->assertRedirect('/two-factor-challenge');
+    $this->get('/two-factor-challenge')->assertOk();
+    $user->increment('session_version');
+    $this->post('/two-factor-challenge', ['recovery_code' => 'codigo-de-recuperacao-sintetico'])
+        ->assertRedirect('/login')->assertSessionMissing('identity.totp');
+    $this->assertGuest();
+    expect($user->fresh()->recoveryCodes())->toContain('codigo-de-recuperacao-sintetico');
+
+    $this->post('/login', $credentials)->assertRedirect('/two-factor-challenge');
+    $this->travel(5)->minutes();
+    $this->get('/two-factor-challenge')->assertRedirect('/login')->assertSessionMissing('login.id');
+    $this->assertGuest();
+});
+
+it('libera o painel e o upload após confirmar o código por e-mail de uma conta editorial', function () {
+    config(['cine.email_code_enabled' => true, 'mail.default' => 'smtp']);
+    Mail::fake();
+    $this->seed(AuditCatalogSeeder::class);
+    $title = AuditCatalogSeeder::FILM;
+    $upload = "/admin/titles/$title/upload";
+    $user = editorialUser(['editor'], false);
+    $credentials = ['email' => $user->email, 'password' => 'senha-sintetica-de-auditoria'];
+    $this->post('/login', $credentials)->assertRedirect('/conta');
+    $this->get('/admin')->assertRedirect('/admin/security');
+    $this->post('/admin/security/email-code')->assertRedirect('/user/confirm-password');
+    $this->post('/user/confirm-password', ['password' => $credentials['password']])->assertRedirect();
+    $this->get('/admin/security')->assertOk()->assertSee('Enviar código por e-mail');
+    $this->post('/admin/security/email-code')->assertRedirect('/admin/security');
+    Mail::assertSent(SignInCode::class, fn (SignInCode $message) => $message->hasTo($user->email));
+    $enrollment = Mail::sent(SignInCode::class)->last()->code;
+    $this->get('/admin')->assertRedirect('/admin/security');
+    $this->post('/admin/security/email-code/confirm', ['code' => $enrollment])->assertRedirect('/admin/security');
+    expect($user->refresh()->usesEmailCode())->toBeTrue();
+    $this->get('/admin')->assertOk();
+    $this->post('/logout')->assertRedirect();
+
+    $this->post('/login', $credentials)->assertRedirect('/login/codigo-email');
+    $this->assertGuest();
+    $this->get($upload)->assertRedirect('/login');
+    $this->get('/login/codigo-email')->assertOk()->assertSee('Confira seu e-mail');
+    Mail::assertSentCount(2);
+    $login = Mail::sent(SignInCode::class)->last()->code;
+    $wrong = $login === '000000' ? '111111' : '000000';
+    $this->post('/two-factor-challenge', ['code' => $login]);
+    $this->assertGuest();
+    $this->post('/login/codigo-email', ['code' => $wrong])->assertSessionHasErrors('code');
+    $this->assertGuest();
+    $this->post('/login/codigo-email', ['code' => $login])->assertRedirect($upload);
+    $this->assertAuthenticatedAs($user);
+    $this->get('/')->assertOk()->assertSee('Painel editorial');
+    $this->get('/admin')->assertOk();
+    $this->get($upload)->assertRedirect(route('admin.title', $title));
+    $this->get(route('admin.title', $title))->assertOk()->assertSee('Anexar vídeo');
+    $this->get('/conta')->assertOk()->assertSee('Painel editorial');
+    $this->post("/admin/titles/$title/withdraw", ['revision' => 1])->assertForbidden();
+    $this->post('/conta/email', ['email' => 'novo@cine.invalid', 'current_password' => $credentials['password']])
+        ->assertRedirect('/conta/perfil');
+    expect($user->fresh()->email)->toBe($credentials['email']);
+    expect($user->fresh()->usesEmailCode())->toBeTrue();
+    Mail::assertSent(EmailChangeNotice::class, fn (EmailChangeNotice $message) => $message->hasTo($credentials['email']));
+    Mail::assertSent(SignInCode::class, fn (SignInCode $message) => $message->emailChange && $message->hasTo('novo@cine.invalid'));
+    $previous = Mail::sent(EmailChangeNotice::class)->sole()->code;
+    $new = Mail::sent(SignInCode::class)->last()->code;
+    $this->post('/conta/email/confirmar', ['code' => $new])->assertSessionHasErrors('previous_code');
+    $this->post('/conta/email/confirmar', ['code' => $new, 'previous_code' => $previous])->assertRedirect('/conta/perfil');
+    expect($user->fresh()->email)->toBe('novo@cine.invalid');
+    expect($user->fresh()->usesEmailCode())->toBeTrue();
+    $this->post('/conta/email/confirmar', ['code' => $new, 'previous_code' => $previous])->assertSessionHasErrors('code');
+    $this->get('/admin')->assertOk();
+    $this->post('/logout')->assertRedirect();
+    $this->post('/login/codigo-email', ['code' => $login])->assertRedirect('/login');
+    $this->assertGuest();
+    $this->travel(1)->minutes();
+    $this->post('/login', ['email' => 'novo@cine.invalid', 'password' => $credentials['password']])->assertRedirect('/login/codigo-email');
+    $this->assertGuest();
+    $this->post('/login/codigo-email', ['code' => Mail::sent(SignInCode::class)->last()->code])->assertRedirect('/admin');
+    $this->get(route('admin.title', $title))->assertOk();
+    expect($user->fresh()->hasEnabledTwoFactorAuthentication())->toBeFalse();
+});
+
+it('mantém o painel fechado para conta sem papel editorial mesmo após confirmar o código por e-mail', function () {
+    config(['cine.email_code_enabled' => true, 'mail.default' => 'smtp']);
+    Mail::fake();
+    $user = editorialUser([], false);
+    $user->forceFill(['email_code_confirmed_at' => now()])->save();
+
+    $this->post('/login', ['email' => $user->email, 'password' => 'senha-sintetica-de-auditoria'])->assertRedirect('/login/codigo-email');
+    $this->post('/login/codigo-email', ['code' => Mail::sent(SignInCode::class)->sole()->code])->assertRedirect('/conta');
+    $this->get('/conta')->assertOk()->assertDontSee('Painel editorial');
+    $this->get('/')->assertOk()->assertDontSee('Painel editorial');
+    $this->get('/admin')->assertForbidden();
+});
+
+it('expira o código de e-mail e vincula a confirmação à sessão e à versão da conta', function () {
+    config(['cine.email_code_enabled' => true, 'mail.default' => 'smtp']);
+    Mail::fake();
+    $user = editorialUser(['editor'], false);
+    $user->forceFill(['email_code_confirmed_at' => now()])->save();
+    $credentials = ['email' => $user->email, 'password' => 'senha-sintetica-de-auditoria'];
+    $this->post('/login', $credentials)->assertRedirect('/login/codigo-email');
+    $expired = Mail::sent(SignInCode::class)->last()->code;
+    $this->travel(6)->minutes();
+    $this->post('/login/codigo-email', ['code' => $expired])->assertSessionHasErrors('code');
+    $this->assertGuest();
+
+    $this->post('/login', $credentials)->assertRedirect('/login/codigo-email');
+    $code = Mail::sent(SignInCode::class)->last()->code;
+    $user->increment('session_version');
+    $this->post('/login/codigo-email', ['code' => $code])->assertSessionHasErrors('code');
+    $this->assertGuest();
+    $this->flushSession();
+    $this->post('/login/codigo-email', ['code' => $code])->assertRedirect('/login');
+    $this->assertGuest();
+});
+
+it('mostra a área da conta com acesso à configuração do segundo fator', function () {
+    $this->get('/conta')->assertRedirect('/login');
+    $user = editorialUser(['editor'], false);
+    $this->post('/login', ['email' => $user->email, 'password' => 'senha-sintetica-de-auditoria'])->assertRedirect('/conta');
+    $this->get('/conta')->assertOk()->assertSee($user->name)->assertSee('Configurar segundo fator')->assertDontSee('Painel editorial');
+    $this->get('/admin/security')->assertRedirect('/user/confirm-password');
+    $this->post('/user/confirm-password', ['password' => 'senha-sintetica-de-auditoria'])->assertRedirect('/admin/security');
+    $this->get('/admin/security')->assertOk()->assertSee('Ativar segundo fator');
+    $this->withSession(['identity.version' => 0])->get('/conta')->assertRedirect('/login');
+    $this->assertGuest();
+});
+
+it('salva um avatar do catálogo somente para a conta autenticada e oferece a inicial como opção', function () {
+    $this->post('/conta/avatar', ['avatar' => 'capivara'])->assertRedirect('/login');
+    $user = editorialUser(['editor'], false);
+    $other = editorialUser(['editor'], false);
+    $this->actingAs($user)->withSession(['identity.version' => 1]);
+
+    $this->get('/conta/perfil')->assertOk()->assertSee('Salvar avatar')->assertSee('Capivara')->assertSee('Inicial do nome');
+    $this->post('/conta/avatar', ['avatar' => 'capivara', 'user_id' => $other->id])->assertRedirect('/conta/perfil');
+    expect($user->fresh()->avatar)->toBe('capivara');
+    expect($other->fresh()->avatar)->toBeNull();
+    $this->get('/conta/perfil')->assertOk()->assertSee('Avatar atualizado.')->assertSee('profile-avatar-capivara');
+
+    $this->post('/conta/avatar', ['avatar' => 'https://example.invalid/avatar.jpg'])->assertSessionHasErrors('avatar');
+    expect($user->fresh()->avatar)->toBe('capivara');
+    $this->post('/conta/avatar', ['avatar' => 'initials'])->assertRedirect('/conta/perfil');
+    expect($user->fresh()->avatar)->toBeNull();
+    $this->get('/conta')->assertOk()->assertDontSee('profile-avatar-capivara');
+});
+
+it('altera o perfil, confirma a senha e invalida as outras sessões mantendo o segundo fator atual', function () {
+    config(['mail.default' => 'smtp']);
+    Mail::fake();
+    $user = editorialUser(['editor']);
+    $other = editorialUser(['editor']);
+    $this->actingAs($user)->withSession(['identity.version' => 1, 'identity.mfa' => [$user->id, 1]]);
+    $this->post('/conta/nome', ['name' => 'Nome atualizado'])->assertRedirect('/conta/perfil');
+    $this->get('/conta/perfil')->assertOk()->assertSee('Nome atualizado')->assertSee('Nome salvo.');
+
+    $this->post('/conta/email', ['email' => 'novo@cine.invalid', 'current_password' => 'incorreta'])->assertSessionHasErrors('current_password');
+    $this->post('/conta/email', ['email' => $other->email, 'current_password' => 'senha-sintetica-de-auditoria'])->assertSessionHasErrors('email');
+    expect($user->fresh()->email)->toBe($user->email);
+    $change = ['email' => 'Novo@cine.invalid', 'current_password' => 'senha-sintetica-de-auditoria'];
+    $this->post('/conta/email', $change)->assertSessionHasErrors('authenticator_code');
+    $this->post('/conta/email', $change + ['authenticator_code' => app(Google2FA::class)->getCurrentOtp('JBSWY3DPEHPK3PXP')])
+        ->assertRedirect('/conta/perfil')->assertSessionHas('identity.mfa', [$user->id, 1]);
+    expect($user->fresh()->email)->toBe($user->email);
+    Mail::assertSent(EmailChangeNotice::class, fn (EmailChangeNotice $message) => $message->code === null && $message->hasTo($user->email));
+    $this->get('/conta/perfil')->assertOk()->assertSee('Confirmar novo e-mail');
+    $this->post('/conta/email/confirmar', ['code' => Mail::sent(SignInCode::class)->sole()->code])
+        ->assertRedirect('/conta/perfil')->assertSessionHas('identity.mfa', [$user->id, 2]);
+    expect($user->fresh()->email)->toBe('novo@cine.invalid');
+    $this->get('/conta/perfil')->assertOk()->assertSee('E-mail alterado. As outras sessões foram encerradas.');
+    $this->travel(1)->minutes();
+
+    $password = 'uma-nova-senha-de-teste';
+    $this->post('/conta/senha', ['current_password' => 'senha-sintetica-de-auditoria', 'password' => $password, 'password_confirmation' => $password])
+        ->assertRedirect('/admin/security')->assertSessionHas('identity.version', 3);
+    expect(Hash::check($password, $user->fresh()->password))->toBeTrue();
+    $this->get('/admin/security')->assertOk()->assertSee('Senha alterada. As outras sessões foram encerradas.');
+    $this->post('/conta/sessoes', ['current_password' => $password])->assertRedirect('/admin/security')->assertSessionHas('identity.version', 4);
+    $this->get('/admin/security')->assertOk()->assertSee('As outras sessões foram encerradas.');
+    $this->get('/admin')->assertOk();
+    $this->withSession(['identity.version' => 3, 'identity.mfa' => [$user->id, 3]])->get('/conta')->assertRedirect('/login');
+    expect(DB::table('audit_events')->where('actor_id', $user->id)->whereIn('action', ['identity.email_updated', 'identity.password_updated', 'identity.sessions_revoked'])->count())->toBe(3);
+});
+
+it('preserva o endereço atual se o SMTP estiver indisponível ou a confirmação expirar', function () {
+    Mail::fake();
+    $user = editorialUser([], false);
+    $this->actingAs($user)->withSession(['identity.version' => 1]);
+    $change = ['email' => 'pendente@cine.invalid', 'current_password' => 'senha-sintetica-de-auditoria'];
+
+    config(['mail.default' => 'log']);
+    $this->post('/conta/email', $change)->assertSessionHasErrors('email');
+    Mail::assertNothingSent();
+    expect($user->fresh()->email)->toBe($user->email);
+
+    config(['mail.default' => 'smtp']);
+    $this->post('/conta/email', $change)->assertRedirect('/conta/perfil');
+    $this->travel(5)->minutes();
+    $this->post('/conta/email/confirmar', [
+        'code' => Mail::sent(SignInCode::class)->sole()->code,
+        'previous_code' => Mail::sent(EmailChangeNotice::class)->sole()->code,
+    ])->assertSessionHasErrors('code');
+    expect($user->fresh()->email)->toBe($user->email);
+    expect($user->fresh()->session_version)->toBe(1);
+});
+
+it('mantém os dados do rascunho no formulário ao rejeitar créditos, categorias ou slug', function () {
+    $editor = editorialUser(['editor']);
+    $this->actingAs($editor)->withSession(['identity.version' => 1, 'identity.mfa' => [$editor->id, 1]]);
+    $draft = ['name' => 'Teste de rascunho', 'slug' => 'teste-de-rascunho', 'type' => 'film', 'year' => 2026];
+
+    $this->post('/admin/titles', $draft + ['credits_text' => "Ana Silva | Direção\n | Roteiro"])
+        ->assertRedirect(route('admin.new-title'))
+        ->assertSessionHasErrors(['credits_text' => 'Informe um nome na linha 2 dos créditos.'])
+        ->assertSessionHasInput('name', $draft['name'])
+        ->assertSessionHasInput('credits_text', "Ana Silva | Direção\n | Roteiro");
+    $this->get(route('admin.new-title'))->assertOk()->assertSee('Informe um nome na linha 2 dos créditos.');
+    $this->post('/admin/titles', $draft + ['credits_text' => 'Ana Silva | Direção | https://origem-nao-autorizada.cine.invalid'])
+        ->assertRedirect(route('admin.new-title'))->assertSessionHasErrors('credits_text');
+    $this->post('/admin/titles', $draft + ['categories' => 'Um, Dois, Três, Quatro, Cinco, Seis, Sete, Oito, Nove'])
+        ->assertRedirect(route('admin.new-title'))->assertSessionHasErrors('categories');
+    $this->post('/admin/titles', array_replace($draft, ['slug' => 'Slug inválido']))
+        ->assertRedirect(route('admin.new-title'))->assertSessionHasErrors('slug');
+    $this->assertDatabaseMissing('titles', ['slug' => $draft['slug']]);
+
+    $credits = "Telecine\nAna Silva | Direção\n\nDistribuidora | | /licencas";
+    $this->post('/admin/titles', $draft + ['credits_text' => $credits, 'categories' => 'Drama'])
+        ->assertRedirect();
+    $saved = DB::table('titles')->where('slug', $draft['slug'])->first();
+    expect($saved->published_at)->toBeNull()
+        ->and(json_decode($saved->credits, true, flags: JSON_THROW_ON_ERROR))->toEqual([
+            ['name' => 'Telecine', 'role' => null, 'url' => null],
+            ['name' => 'Ana Silva', 'role' => 'Direção', 'url' => null],
+            ['name' => 'Distribuidora', 'role' => null, 'url' => '/licencas'],
+        ]);
+    $this->get(route('admin.title', $saved->id))->assertOk()->assertSee("Telecine\nAna Silva | Direção\nDistribuidora |  | /licencas");
+    $this->post('/admin/titles', $draft)->assertRedirect(route('admin.new-title'))
+        ->assertSessionHasErrors(['slug' => 'Esse slug já está em uso. Escolha outro para a obra.']);
+    $this->post("/admin/titles/{$saved->id}", $draft + ['revision' => 1, 'credits_text' => '| Roteiro'])
+        ->assertRedirect(route('admin.title', $saved->id).'#metadados')->assertSessionHasErrors('credits_text');
+    $this->post('/admin/titles', array_replace($draft, ['slug' => 'rascunho-sem-creditos']) + ['credits_text' => ''])
+        ->assertRedirect();
+    expect(json_decode(DB::table('titles')->where('slug', 'rascunho-sem-creditos')->value('credits'), true, flags: JSON_THROW_ON_ERROR))->toBe([]);
+});
+
+it('registra upload de filme e de episódio com as permissões editoriais e a entrega existentes', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $film = AuditCatalogSeeder::FILM;
+    $series = AuditCatalogSeeder::SERIES;
+    $episode = AuditCatalogSeeder::EPISODE;
+    $publisher = editorialUser(['publisher']);
+    $this->actingAs($publisher)->withSession(['identity.version' => 1, 'identity.mfa' => [$publisher->id, 1]]);
+    $this->get("/admin/titles/$film/upload")->assertForbidden();
+    $this->post("/admin/titles/$film/upload", ['kind' => 'video', 'source_ref' => 'Original'])->assertForbidden();
+
+    $editor = editorialUser(['editor']);
+    $this->actingAs($editor)->withSession(['identity.version' => 1, 'identity.mfa' => [$editor->id, 1]]);
+    $this->get("/admin/titles/$film/upload")->assertRedirect(route('admin.title', $film));
+    $this->get(route('admin.title', $film))->assertOk()->assertSee('Anexar vídeo');
+    $this->get(route('admin.title', $series))->assertOk()->assertSee('O Primeiro Ponteiro');
+    $this->post("/admin/titles/$series/upload", ['kind' => 'video', 'source_ref' => 'Vídeo sem episódio'])->assertUnprocessable();
+    $this->post("/admin/titles/$film/upload", ['kind' => 'video', 'source_ref' => 'Episódio de outra obra', 'episode_id' => $episode])->assertNotFound();
+
+    foreach ([[$film, null, 'Original do filme'], [$series, $episode, 'Original do episódio']] as [$title, $episodeId, $reference]) {
+        $result = $this->post("/admin/titles/$title/upload", ['kind' => 'video', 'source_ref' => $reference, 'episode_id' => $episodeId]);
+        $version = DB::table('media_versions')->where('source_ref', $reference)->first();
+        expect($version->episode_id)->toBe($episodeId);
+        expect($version->title_id)->toBe($episodeId === null ? $title : null);
+        $result->assertRedirect(route('admin.title', ['title' => $title, 'envio' => $version->id]));
+        $this->get(route('admin.title', ['title' => $title, 'envio' => $version->id]))->assertOk()->assertSee($reference)->assertSee('Aguardando envio');
+        $this->postJson("/admin/titles/$title/media/{$version->id}/upload")->assertOk()->assertJsonPath('maxBytes', 8 * 1024 * 1024)
+            ->assertJsonMissingPath('chunkBytes');
+        expect(DB::table('ingestions')->where('version_id', $version->id)->exists())->toBeTrue();
+    }
+
+    config(['cine.vod_upload_max_bytes' => 2 * 1024 ** 3]);
+    $this->get(route('admin.title', ['title' => $series, 'episode' => $episode]))->assertOk()->assertSee('2,0 GiB');
+    $this->postJson("/admin/titles/$series/media/{$version->id}/upload")->assertOk()
+        ->assertJsonPath('maxBytes', 2 * 1024 ** 3)->assertJsonPath('chunkBytes', 8 * 1024 * 1024);
+});
+
+it('salva os dados, a capa e a versão de vídeo no formulário de upload', function () {
+    $editor = editorialUser(['editor']);
+    $this->actingAs($editor)->withSession(['identity.version' => 1, 'identity.mfa' => [$editor->id, 1]]);
+    $notes = 'Autorização da distribuidora <em>pendente</em>.';
+    $cover = file_get_contents(base_path('cine-fixtures/catalog-cover.png'));
+    $form = [
+        'name' => 'Obra enviada', 'slug' => 'obra-enviada', 'categories' => 'Aventura, Ficção',
+        'image' => UploadedFile::fake()->createWithContent('capa.png', $cover), 'video_name' => 'original.mp4', 'editorial_notes' => $notes,
+    ];
+
+    $this->get('/admin')->assertOk()->assertSee('Nova obra')->assertDontSee('Anexar vídeo');
+    $this->get(route('admin.new-title'))->assertOk()->assertSee('Ficha da obra')->assertSee('Anexar capa')->assertSee('Anexar vídeo')
+        ->assertSee('Observações')->assertDontSee('Duração em segundos');
+    $this->post('/admin/upload', array_replace($form, ['image' => UploadedFile::fake()->createWithContent('grande.png', $cover)->size(769)]), ['Accept' => 'application/json'])
+        ->assertUnprocessable()->assertJsonValidationErrors('image');
+    $this->assertDatabaseMissing('titles', ['slug' => 'obra-enviada']);
+    $response = $this->post('/admin/upload', $form, ['Accept' => 'application/json'])->assertOk();
+    $title = DB::table('titles')->where('slug', 'obra-enviada')->first();
+    $media = DB::table('media_versions')->where('title_id', $title->id)->get()->keyBy('kind');
+    expect($title->editorial_notes)->toBe($notes)->and($title->year)->toBeNull()->and($title->published_at)->toBeNull();
+    $this->assertDatabaseHas('art_contents', ['version_id' => $media['art']->id, 'mime_type' => 'image/png']);
+    $this->assertDatabaseHas('media_versions', ['id' => $media['video']->id, 'source_ref' => 'original.mp4', 'state' => 'pending']);
+    $this->assertDatabaseCount('category_title', 2);
+    $response->assertJsonPath('destination', route('admin.title', ['title' => $title->id, 'envio' => $media['video']->id]));
+    $response->assertJsonPath('ticketUrl', route('admin.video.ticket', ['title' => $title->id, 'version' => $media['video']->id]));
+    $this->postJson($response->json('ticketUrl'))->assertOk();
+    $this->get($response->json('destination'))->assertOk()->assertSee($notes)->assertSee('Em processamento')->assertDontSee($notes, false)
+        ->assertDontSee('Versões de mídia')->assertDontSee('Registrar versão manualmente');
+    $this->get('/admin/titles/'.$title->id.'/review')->assertNotFound();
+});
+
+it('mantém a edição e o envio de novas versões de obras e episódios pelo mesmo formulário', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $editor = editorialUser(['editor']);
+    $this->actingAs($editor)->withSession(['identity.version' => 1, 'identity.mfa' => [$editor->id, 1]]);
+    $title = DB::table('titles')->where('id', AuditCatalogSeeder::SERIES)->first();
+    $form = [
+        'name' => 'Tentativa de alterar o título publicado', 'slug' => 'outro-slug', 'revision' => $title->revision,
+        'video_name' => 'episodio.mp4', 'editorial_notes' => 'Contrato de exibição.', 'categories' => 'Fantasia',
+    ];
+
+    $this->postJson(route('admin.upload.update', $title->id), $form)->assertUnprocessable()->assertJsonValidationErrors('video_name');
+    $this->postJson(route('admin.upload.update', $title->id), $form + ['episode_id' => AuditCatalogSeeder::EPISODE])->assertOk();
+    $this->assertDatabaseHas('titles', ['id' => $title->id, 'name' => $title->name, 'slug' => $title->slug, 'editorial_notes' => 'Contrato de exibição.']);
+    $this->assertDatabaseHas('media_versions', ['episode_id' => AuditCatalogSeeder::EPISODE, 'source_ref' => 'episodio.mp4']);
+    $this->postJson(route('admin.upload.update', $title->id), $form + ['episode_id' => AuditCatalogSeeder::EPISODE])->assertConflict();
+    $this->get('/title/'.$title->slug)->assertOk()->assertDontSee('Contrato de exibição.');
+});
+
+it('publica uma ficha simples quando os dois arquivos estão prontos', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $publisher = editorialUser(['publisher']);
+    $this->actingAs($publisher)->withSession(['identity.version' => 1, 'identity.mfa' => [$publisher->id, 1]]);
+
+    $film = AuditCatalogSeeder::FILM;
+    $video = AuditCatalogSeeder::VIDEO;
+    DB::table('titles')->where('id', $film)->update(['published_at' => null, 'year' => null, 'duration_seconds' => null, 'art_alt' => '']);
+    DB::table('media_versions')->where('id', $video)->update(['state' => 'uploading']);
+    $this->get(route('admin.title', $film))->assertOk()
+        ->assertSee('Envie um vídeo e aguarde o processamento.')->assertSee('disabled>Publicar', false);
+    $this->post("/admin/titles/$film/publish", ['revision' => 1])->assertUnprocessable();
+    DB::table('media_versions')->where('id', $video)->update(['state' => 'ready']);
+    $this->get(route('admin.title', $film))->assertOk()->assertSee('>Publicar</button>', false)->assertDontSee('Arquivos e direitos');
+    $this->post("/admin/titles/$film/publish", ['revision' => 1])
+        ->assertRedirect(route('admin.title', $film).'#publicacao')->assertSessionHas('status', 'Obra publicada.');
+    $this->get('/title/estacao-das-orquideas')->assertOk();
+
+    $series = AuditCatalogSeeder::SERIES;
+    $episode = AuditCatalogSeeder::EPISODE;
+    $this->post("/admin/titles/$series/episodes/$episode", ['revision' => 1, 'video' => AuditCatalogSeeder::EPISODE_VIDEO])
+        ->assertRedirect(route('admin.title', $series).'#temporadas');
+    $this->post("/admin/titles/$series/publish", ['revision' => 1])->assertRedirect(route('admin.title', $series).'#publicacao');
+});
+
+it('bloqueia vídeo pendente, detecta revisão desatualizada e retira o título', function () {
     $this->seed(AuditCatalogSeeder::class);
     $title = AuditCatalogSeeder::FILM;
     $replacement = '10000000-0000-4000-8000-000000000008';
@@ -61,63 +427,66 @@ it('bloqueia substituição sem revisão, detecta revisão desatualizada e efeti
     $this->actingAs($publisher)->withSession(['identity.version' => 1, 'identity.mfa' => [$publisher->id, 1]])
         ->post("/admin/titles/{$title}/publish", ['revision' => 1, 'art' => AuditCatalogSeeder::ART, 'video' => $replacement])->assertUnprocessable();
     $this->post("/admin/titles/{$title}/withdraw", ['revision' => 2])->assertConflict();
-    $rights = editorialUser(['rights']);
-    $this->actingAs($rights)->withSession(['identity.version' => 1, 'identity.mfa' => [$rights->id, 1]])
-        ->post("/admin/titles/{$title}/media/".AuditCatalogSeeder::VIDEO.'/revoke', ['reason' => 'Auditoria local'])->assertRedirect();
+    $this->post("/admin/titles/$title/withdraw", ['revision' => 1])->assertRedirect();
     $this->get('/title/estacao-das-orquideas')->assertNotFound();
     $this->get('/title/relogio-de-papel')->assertOk();
-    expect(DB::table('audit_events')->where('action', 'rights.revoked')->where('resource', AuditCatalogSeeder::VIDEO)->exists())->toBeTrue();
+    expect(DB::table('audit_events')->where('action', 'title.withdrawn')->where('resource', $title)->exists())->toBeTrue();
 });
 
-it('entrega somente a arte armazenada e selecionada enquanto vigente', function () {
+it('entrega somente a arte armazenada e selecionada até a retirada da obra', function () {
     $this->seed(AuditCatalogSeeder::class);
     $original = route('catalog.art', AuditCatalogSeeder::ART);
     $this->get($original)->assertOk()->assertHeader('Content-Type', 'image/png')->assertHeader('Cache-Control', 'no-store, private');
 
     $title = AuditCatalogSeeder::FILM;
-    $admin = editorialUser(['editor', 'reviewer', 'rights', 'publisher']);
-    $file = base_path('cine-fixtures/catalog-cover.png');
-    $this->actingAs($admin)->withSession(['identity.version' => 1, 'identity.mfa' => [$admin->id, 1]])->post("/admin/titles/$title/media", [
-        'kind' => 'art', 'source_ref' => 'Registro do original', 'image' => new UploadedFile($file, 'capa.png', test: true),
-    ])->assertRedirect();
-    $version = DB::table('media_versions')->where('source_ref', 'Registro do original')->value('id');
+    $admin = editorialUser(['editor', 'publisher']);
+    $digest = str_repeat('b', 64);
+    DB::table('media_versions')->where('id', AuditCatalogSeeder::VIDEO)->update(['sha256' => $digest]);
+    DB::table('media_versions')->insert([
+        'id' => (string) Str::uuid(), 'title_id' => $title, 'kind' => 'video', 'provider' => 'local',
+        'source_ref' => 'original-reenviado.mp4', 'state' => 'ready', 'sha256' => $digest, 'created_at' => now(),
+    ]);
+    $cover = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2uoAAAAASUVORK5CYII=', true);
+    $upload = $this->actingAs($admin)->withSession(['identity.version' => 1, 'identity.mfa' => [$admin->id, 1]])
+        ->post("/admin/titles/$title/files", [
+            'name' => 'Estação das Orquídeas', 'slug' => 'estacao-das-orquideas', 'revision' => 1,
+            'image' => UploadedFile::fake()->createWithContent('capa-nova.png', $cover),
+        ], ['Accept' => 'application/json'])->assertOk();
+    $version = DB::table('media_versions')->where('source_ref', 'capa-nova.png')->value('id');
     $url = route('catalog.art', $version);
+    $this->get($upload->json('destination'))->assertOk()->assertSee('capa-nova.png')
+        ->assertDontSee('Arquivos e direitos')->assertDontSee('disabled>Atualizar publicação', false);
     $this->get($url)->assertNotFound();
-    $base = "/admin/titles/$title/media/$version";
-    $this->post("$base/review", ['sha256' => str_repeat('0', 64)])->assertUnprocessable();
-    $this->post("$base/review", ['sha256' => hash_file('sha256', $file)])->assertRedirect();
-    $this->post("$base/approve", ['rights_ref' => 'Licença de teste', 'withdrawal_limit_seconds' => 30])->assertRedirect();
-    $this->post("/admin/titles/$title/publish", ['revision' => 1, 'art' => $version, 'video' => AuditCatalogSeeder::VIDEO])->assertRedirect();
+    $this->post("/admin/titles/$title/media/$version/approve")->assertNotFound();
+    $this->post("/admin/titles/$title/publish", ['revision' => 2])
+        ->assertRedirect()->assertSessionHas('status', 'Publicação atualizada com a nova capa.');
+    $this->assertDatabaseHas('titles', ['id' => $title, 'active_art_id' => $version, 'active_video_id' => AuditCatalogSeeder::VIDEO]);
     $this->get($original)->assertNotFound();
     $this->get($url)->assertOk()->assertHeader('Cache-Control', 'no-store, private');
-    $this->post("$base/revoke", ['reason' => 'Retirada de arte no teste'])->assertRedirect();
+    $this->post("/admin/titles/$title/withdraw", ['revision' => 3])->assertRedirect();
     $this->get($url)->assertNotFound();
     $this->get('/title/estacao-das-orquideas')->assertNotFound();
 });
 
-it('entrega a legenda editorial após o envio, a revisão e a aprovação dos direitos', function () {
+it('entrega a legenda editorial após validação e permite a retirada', function () {
     $this->seed(AuditCatalogSeeder::class);
     $title = AuditCatalogSeeder::FILM;
     $version = AuditCatalogSeeder::VIDEO;
     DB::table('caption_tracks')->where('version_id', $version)->delete();
     $base = "/admin/titles/$title/media/$version/captions";
-    $editor = editorialUser(['editor', 'reviewer', 'rights']);
+    $editor = editorialUser(['editor', 'publisher']);
     $content = "WEBVTT\n\n00:00:00.000 --> 00:00:03.000\n[Som editorial]\n";
-    $digest = hash('sha256', $content);
     $this->actingAs($editor)->withSession(['identity.version' => 1, 'identity.mfa' => [$editor->id, 1]]);
     $this->post($base, [
         'captions' => UploadedFile::fake()->createWithContent('pt-BR.vtt', $content),
         'source_ref' => 'Legenda produzida para o teste',
     ])->assertRedirect();
-    $this->get($base)->assertOk()->assertSee('[Som editorial]');
-    $this->post("$base/review", ['sha256' => $digest])->assertRedirect();
-    $this->post("$base/approve", ['sha256' => $digest, 'rights_ref' => 'Autorização de teste'])->assertRedirect();
     $ticket = $this->postJson("/playback/$version/authorize")->assertOk();
     $url = $ticket->json('tracks.0.url');
     $this->get($url)->assertOk()->assertHeader('Content-Type', 'text/vtt; charset=UTF-8')->assertSee('[Som editorial]');
     parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
-    expect((int) $query['expires'])->toBeLessThanOrEqual(now()->addSeconds(30)->timestamp);
-    $this->post("$base/revoke", ['reason' => 'Retirada da legenda de teste'])->assertRedirect();
+    expect((int) $query['expires'])->toBeLessThanOrEqual(now()->addSeconds(120)->timestamp);
+    $this->post("$base/withdraw")->assertRedirect();
     $this->get(URL::temporarySignedRoute('playback.captions', now()->addMinute(), ['version' => $version], absolute: false))->assertNotFound();
     $this->postJson("/playback/$version/authorize")->assertJsonPath('tracks', []);
 });

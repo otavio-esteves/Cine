@@ -20,12 +20,27 @@
                 @endif
                 @php($current = array_filter(['q' => $term, 'category' => $category, 'sort' => $sort === 'selection' ? null : $sort]))
                 @if ($categories->isNotEmpty())
+                    @php($selectedGenre = $categories->firstWhere('slug', $category))
                     <details class="filter-menu">
-                        <summary><span class="filter-trigger-icon"><x-icon name="grid" /></span><span>Gênero<strong>{{ $categories->firstWhere('slug', $category)?->name ?? 'Todos os gêneros' }}</strong></span><x-icon name="down" /></summary>
+                        <summary>
+                            <span class="filter-trigger-icon">
+                                @if ($selectedGenre)
+                                    <x-genre-icon :slug="$selectedGenre->slug" :label="$selectedGenre->name" />
+                                @else
+                                    <x-icon name="grid" />
+                                @endif
+                            </span>
+                            <span>Gênero<strong>{{ $selectedGenre?->name ?? 'Todos os gêneros' }}</strong></span>
+                            <x-icon name="down" />
+                        </summary>
                         <div class="filter-options"><div class="filter-options-list">
-                            <a href="{{ url()->query(request()->url(), array_replace($current, ['category' => null])) }}" @if ($category === '') aria-current="true" @endif>Todos os gêneros <x-icon name="check" /></a>
+                            <a href="{{ url()->query(request()->url(), array_replace($current, ['category' => null])) }}" @if ($category === '') aria-current="true" @endif>
+                                <span class="filter-option-label"><x-icon name="grid" class="genre-icon" /> Todos os gêneros</span><x-icon name="check" />
+                            </a>
                             @foreach ($categories as $item)
-                                <a href="{{ url()->query(request()->url(), array_replace($current, ['category' => $item->slug])) }}" @if ($category === $item->slug) aria-current="true" @endif>{{ $item->name }} <x-icon name="check" /></a>
+                                <a href="{{ url()->query(request()->url(), array_replace($current, ['category' => $item->slug])) }}" @if ($category === $item->slug) aria-current="true" @endif>
+                                    <span class="filter-option-label"><x-genre-icon :slug="$item->slug" :label="$item->name" /> {{ $item->name }}</span><x-icon name="check" />
+                                </a>
                             @endforeach
                         </div></div>
                     </details>
@@ -41,7 +56,10 @@
                 </details>
             </div>
         </section>
-        @if ($titles->isEmpty())
+        @if ($alternatives && $alternatives['titles']->isNotEmpty())
+            <p class="search-miss">Nenhum título encontrado.</p>
+            @include('catalog.shelf', ['id' => 'search-alternatives', 'label' => $alternatives['heading'], 'items' => $alternatives['titles']])
+        @elseif ($titles->isEmpty())
             <div class="empty"><x-icon name="search" /><p>Nenhum título encontrado.</p></div>
         @else
             <ul @class(['result-grid', 'result-landscape' => $section === 'Curtas'])>

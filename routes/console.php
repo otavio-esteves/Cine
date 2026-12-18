@@ -54,6 +54,59 @@ Artisan::command('cine:admin {name} {email}', function () {
     return 0;
 })->purpose('Provisionar a primeira conta editorial');
 
+Artisan::command('cine:recover-identity {email} {--new-email=}', function () {
+    if (! config('cine.restore_mode')) {
+        $this->error('Use somente no banco de restauração isolado.');
+
+        return 1;
+    }
+
+    $email = strtolower(trim((string) $this->argument('email')));
+    $newEmail = strtolower(trim((string) ($this->option('new-email') ?? $email)));
+    if (! filter_var($email, FILTER_VALIDATE_EMAIL) || ! filter_var($newEmail, FILTER_VALIDATE_EMAIL) || strlen($newEmail) > 255) {
+        $this->error('Informe endereços de e-mail válidos.');
+
+        return 1;
+    }
+
+    $password = $this->secret('Nova senha administrativa (mínimo 14 caracteres e máximo 72 bytes)');
+    $repeat = $this->secret('Confirme a nova senha');
+    if (! is_string($password) || mb_strlen($password) < 14 || strlen($password) > 72 || $password !== $repeat) {
+        $this->error('As senhas devem coincidir e respeitar os limites informados.');
+
+        return 1;
+    }
+
+    $recovered = DB::transaction(function () use ($email, $newEmail, $password): bool {
+        DB::statement('LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE');
+        if (User::query()->where('active', true)->whereJsonContains('roles', 'identity')->exists()) {
+            return false;
+        }
+        $user = User::query()->where('email', $email)->whereJsonContains('roles', 'identity')->first();
+        if ($user === null || ($newEmail !== $email && User::query()->where('email', $newEmail)->exists())) {
+            return false;
+        }
+        $user->forceFill([
+            'active' => true, 'email' => $newEmail, 'password' => $password, 'session_version' => $user->session_version + 1,
+            'two_factor_secret' => null, 'two_factor_recovery_codes' => null, 'two_factor_confirmed_at' => null,
+            'email_code_confirmed_at' => null, 'remember_token' => null,
+        ])->save();
+        Audit::record(null, 'identity.operator_recovery', (string) $user->id);
+
+        return true;
+    });
+
+    if (! $recovered) {
+        $this->error('A recuperação exige uma conta de identidade existente, um endereço disponível e nenhuma conta de identidade ativa.');
+
+        return 1;
+    }
+
+    $this->info('Conta recuperada. Cadastre o autenticador antes de acessar o painel.');
+
+    return 0;
+})->purpose('Recuperar a administração de um banco restaurado sem conta de identidade ativa');
+
 Artisan::command('cine:reconcile-vod', function () {
     app(Reconcile::class)->run(app(VodGateway::class));
 })->purpose('Reconciliar ingestões de vídeo');
@@ -92,8 +145,8 @@ Artisan::command('cine:audit-restored', function () {
         return 1;
     }
     $catalog = app(Catalog::class);
-    $revoked = DB::table('media_versions')->where('id', AuditCatalogSeeder::VIDEO)->value('rights_state');
-    if ($revoked !== 'revoked' || $catalog->titles()->where('id', AuditCatalogSeeder::FILM)->exists()
+    $withdrawn = DB::table('titles')->where('id', AuditCatalogSeeder::FILM)->whereNotNull('withdrawn_at')->exists();
+    if (! $withdrawn || $catalog->titles()->where('id', AuditCatalogSeeder::FILM)->exists()
         || ! $catalog->titles()->where('id', AuditCatalogSeeder::SERIES)->exists()
         || app(Playback::class)->publicVersion(AuditCatalogSeeder::EPISODE_VIDEO, $catalog) === null) {
         return 1;

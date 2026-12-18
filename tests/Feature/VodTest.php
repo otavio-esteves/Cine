@@ -9,25 +9,35 @@ use Illuminate\Support\Facades\Http;
 
 uses(DatabaseTransactions::class);
 
-it('limita autorizações pela vigência e recusa qualquer renovação após retirada', function () {
+it('emite autorização renovável e encerra catálogo, arte, vídeo e legendas ao retirar a obra', function () {
     $this->seed(AuditCatalogSeeder::class);
-    $route = '/playback/'.AuditCatalogSeeder::VIDEO.'/authorize';
-    $expiry = now()->addSeconds(12)->startOfSecond();
-    DB::table('media_versions')->where('id', AuditCatalogSeeder::VIDEO)->update(['rights_until' => $expiry]);
-    $this->postJson($route)->assertOk()->assertHeader('Cache-Control', 'no-store, private')
-        ->assertJsonPath('expiresAt', $expiry->utc()->format('Y-m-d\TH:i:s\Z'));
-    DB::table('media_versions')->where('id', AuditCatalogSeeder::VIDEO)->update(['rights_state' => 'revoked']);
+    $version = AuditCatalogSeeder::VIDEO;
+    $route = "/playback/$version/authorize";
+    $allowed = "/__cine/vod/allowed/$version";
+    $gateway = ['Authorization' => 'Bearer '.config('cine.vod_key')];
+
+    $this->freezeTime();
+    $ticket = $this->postJson($route)->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+        ->assertJsonPath('expiresAt', now()->addSeconds(120)->utc()->format('Y-m-d\TH:i:s\Z'));
+    $captions = $ticket->json('tracks.0.url');
+    $this->get($captions)->assertOk();
+    $this->get($allowed)->assertNotFound();
+    $this->get($allowed, $gateway)->assertNoContent();
+
+    DB::table('titles')->where('id', AuditCatalogSeeder::FILM)->update(['withdrawn_at' => now()]);
     $this->postJson($route)->assertNotFound();
-    $check = '/__cine/vod/allowed/'.AuditCatalogSeeder::VIDEO;
-    $this->withToken((string) config('cine.vod_key'))->get($check)->assertNotFound();
+    $this->get($allowed, $gateway)->assertNotFound();
+    $this->get($captions)->assertNotFound();
+    $this->get('/art/'.AuditCatalogSeeder::ART)->assertNotFound();
+    $this->get('/title/estacao-das-orquideas')->assertNotFound();
 });
 
-it('autentica o callback, deduplica a recepção e reconcilia sem reativar versão revogada', function () {
+it('autentica o callback, deduplica a recepção e reconcilia sem reativar versão retirada', function () {
     $this->seed(AuditCatalogSeeder::class);
     $id = '10000000-0000-4000-8000-000000000008';
     DB::table('media_versions')->insert([
         'id' => $id, 'title_id' => AuditCatalogSeeder::FILM, 'kind' => 'video', 'provider' => 'local',
-        'source_ref' => 'original de teste', 'state' => 'uploading', 'rights_state' => 'revoked',
+        'source_ref' => 'original de teste', 'state' => 'withdrawn',
     ]);
     DB::table('ingestions')->insert(['version_id' => $id, 'state' => 'pending', 'created_at' => now(), 'next_attempt_at' => now()->addMinute()]);
     $data = ['id' => 'audit-event-001', 'version' => $id, 'environment' => 'local'];
@@ -42,7 +52,7 @@ it('autentica o callback, deduplica a recepção e reconcilia sem reativar vers�
     app(Reconcile::class)->run(app(VodGateway::class));
     expect(DB::table('vod_events')->where('version_id', $id)->count())->toBe(1)
         ->and(DB::table('ingestions')->where('version_id', $id)->value('state'))->toBe('processed')
-        ->and(DB::table('media_versions')->where('id', $id)->value('state'))->toBe('uploading');
+        ->and(DB::table('media_versions')->where('id', $id)->value('state'))->toBe('withdrawn');
 });
 
 it('recupera retorno perdido consultando o estado atual do provedor', function () {
@@ -55,7 +65,7 @@ it('recupera retorno perdido consultando o estado atual do provedor', function (
     DB::table('ingestions')->insert(['version_id' => $id, 'state' => 'pending', 'created_at' => now(), 'next_attempt_at' => now()->subSecond()]);
     Http::fake(['vod:8099/*' => Http::response(['state' => 'processed', 'sha256' => str_repeat('b', 64)])]);
     app(Reconcile::class)->run(app(VodGateway::class));
-    expect(DB::table('media_versions')->where('id', $id)->value('state'))->toBe('processed');
+    expect(DB::table('media_versions')->where('id', $id)->value('state'))->toBe('ready');
     $this->postJson('/playback/'.$id.'/authorize')->assertNotFound();
 });
 

@@ -7,6 +7,7 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 
@@ -47,32 +48,37 @@ final class CatalogController
             'recent' => $results->orderByDesc('published_at')->orderBy('titles.id'),
             default => $this->featuredOrder($results),
         };
-        $titles = $results->paginate(24)->appends($request->only('q', 'category', 'sort'));
-        $categories = DB::table('categories')->whereExists(DB::table('category_title')->selectRaw('1')
-            ->whereColumn('category_title.category_id', 'categories.id')
-            ->whereIn('category_title.title_id', (clone $eligible)->select('titles.id')))->orderBy('name');
-
+        $categories = DB::table('categories')->orderBy('categories.name');
         if ($home) {
-            $collectionArt = $this->featuredOrder(clone $eligible)->select('titles.active_art_id')->whereExists(
-                DB::table('category_title')->selectRaw('1')->whereColumn('category_title.title_id', 'titles.id')
-                    ->whereColumn('category_title.category_id', 'categories.id')
-            )->limit(1);
+            $titles = $results->limit(24)->get();
+            $highlights = $sort === 'selection' ? $titles->take(8) : $this->featuredOrder(clone $eligible)->limit(8)->get();
+            $collectionArt = $this->featuredOrder(clone $eligible)
+                ->join('category_title', 'category_title.title_id', '=', 'titles.id')
+                ->whereColumn('category_title.category_id', 'categories.id')
+                ->select('titles.active_art_id as art_id')->limit(1);
 
             return view('catalog.home', [
-                'highlights' => $this->featuredOrder(clone $eligible)->limit(8)->get(),
-                'titles' => $titles->getCollection(),
+                'highlights' => $highlights,
+                'titles' => $titles,
                 'shorts' => $this->featuredOrder(clone $eligible)->where('titles.type', 'film')
                     ->where('titles.duration_seconds', '<=', 40 * 60)->limit(18)->get(),
-                'collections' => $categories->select('categories.*')->addSelect(['art_id' => $collectionArt])->limit(8)->get(),
+                'collections' => $categories->joinLateral($collectionArt, 'collection_art')->limit(8)->get(['categories.*', 'collection_art.art_id']),
             ]);
         }
 
-        $categories = $categories->get();
+        $titles = $results->paginate(24)->appends($request->only('q', 'category', 'sort'));
+        $categories = $categories->whereExists(DB::table('category_title')->selectRaw('1')
+            ->whereColumn('category_title.category_id', 'categories.id')
+            ->whereIn('category_title.title_id', (clone $eligible)->select('titles.id')))->get();
+        $alternatives = null;
+        if ($request->routeIs('catalog.search') && $titles->total() === 0 && ($term !== '' || $category !== '')) {
+            $alternatives = $this->searchAlternatives($eligible, $term, $category);
+        }
 
-        return view('catalog.browse', compact('titles', 'categories', 'term', 'category', 'section', 'sort'));
+        return view('catalog.browse', compact('titles', 'categories', 'term', 'category', 'section', 'sort', 'alternatives'));
     }
 
-    public function highlights(Catalog $catalog): View
+    public function highlights(Request $request, Catalog $catalog): View
     {
         $titles = $this->featuredOrder($catalog->titles())->limit(8)->get(['id']);
 
@@ -82,20 +88,39 @@ final class CatalogController
     public function suggestions(Request $request, Catalog $catalog): View
     {
         $term = $request->validate(['q' => 'nullable|string|max:100'])['q'] ?? '';
-        $titles = $this->featuredOrder($this->matching($catalog->titles(), $term))->limit(6)->get();
+        $eligible = $catalog->titles();
+        $titles = $this->featuredOrder($this->matching(clone $eligible, $term))->limit(6)->get();
+        $hasMatches = $titles->isNotEmpty();
+        $heading = $term === '' ? 'Destaques do catálogo' : 'Resultados da busca';
+        if ($term !== '' && ! $hasMatches) {
+            ['titles' => $titles, 'heading' => $heading] = $this->searchAlternatives($eligible, $term);
+        }
 
-        return view('catalog.suggestions', compact('titles', 'term'));
+        return view('catalog.suggestions', compact('titles', 'term', 'hasMatches', 'heading'));
     }
 
-    public function show(string $slug, Catalog $catalog): View
+    public function show(Request $request, string $slug, Catalog $catalog): View
     {
         $title = $catalog->title($slug);
         $categories = DB::table('categories')->join('category_title', 'categories.id', '=', 'category_title.category_id')
-            ->where('category_title.title_id', $title->id)->orderBy('categories.name')->get(['categories.name']);
-        $episodes = $title->type === 'series'
-            ? $catalog->episodes()->where('seasons.title_id', $title->id)->orderBy('seasons.number')->orderBy('episodes.number')->orderBy('episodes.id')
-                ->get(['episodes.*', 'seasons.number as season_number'])
-            : collect();
+            ->where('category_title.title_id', $title->id)->orderBy('categories.name')->get(['categories.slug', 'categories.name']);
+        $seasons = collect();
+        $season = null;
+        $episodes = null;
+        if ($title->type === 'series') {
+            $eligible = $catalog->episodes()->where('seasons.title_id', $title->id);
+            $seasons = (clone $eligible)->select('seasons.number')->selectRaw('count(*) as episode_count')
+                ->groupBy('seasons.number')->orderBy('seasons.number')->get()->keyBy('number');
+            $season = $seasons->get($request->integer('temporada')) ?? $seasons->first();
+            if ($season !== null) {
+                $perPage = 4;
+                $total = (int) $season->episode_count;
+                $page = max(1, min($request->integer('pagina', 1), (int) ceil($total / $perPage)));
+                $episodes = $eligible->where('seasons.number', $season->number)->orderBy('episodes.number')->orderBy('episodes.id')
+                    ->paginate($perPage, ['episodes.id', 'episodes.number', 'episodes.name', 'episodes.synopsis'], 'pagina', $page, $total)
+                    ->appends(['temporada' => $season->number])->fragment('episodes-title');
+            }
+        }
 
         $related = $this->featuredOrder($catalog->titles())->where('titles.id', '!=', $title->id)
             ->where(fn (Builder $query) => $query->where('titles.type', $title->type)->orWhereExists(
@@ -103,17 +128,17 @@ final class CatalogController
                     ->whereIn('related_category.category_id', DB::table('category_title')->select('category_id')->where('title_id', $title->id))
             ))->limit(12)->get();
 
-        return view('catalog.title', compact('title', 'categories', 'episodes', 'related'));
+        return view('catalog.title', compact('title', 'categories', 'episodes', 'seasons', 'season', 'related'));
     }
 
-    public function library(Catalog $catalog): View
+    public function library(Request $request, Catalog $catalog): View
     {
         $titles = $catalog->titles()->orderBy('name')->get(['id', 'legacy_id', 'slug', 'name', 'type', 'year', 'duration_seconds', 'active_art_id', 'art_alt']);
 
         return view('catalog.library', compact('titles'));
     }
 
-    public function legacy(string $id, Catalog $catalog): RedirectResponse
+    public function legacy(Request $request, string $id, Catalog $catalog): RedirectResponse
     {
         $slug = $catalog->titles()->where('legacy_id', $id)->value('slug');
 
@@ -128,5 +153,35 @@ final class CatalogController
     private function matching(Builder $query, string $term): Builder
     {
         return $query->when($term !== '', fn (Builder $titles) => $titles->whereRaw('strpos(titles.search_name, ?) > 0', [Catalog::normalize($term)]));
+    }
+
+    /** @return array{titles: Collection<int, \stdClass>, heading: string} */
+    private function searchAlternatives(Builder $eligible, string $term, string $category = ''): array
+    {
+        preg_match_all('/[a-z0-9]{3,}/', Catalog::normalize($term), $matches);
+        $words = array_slice(array_values(array_diff(array_unique($matches[0]), ['com', 'das', 'dos', 'para', 'por', 'que', 'uma'])), 0, 6);
+        $scores = ['0'];
+        $bindings = [];
+        foreach ($words as $word) {
+            $prefix = substr($word, 0, max(4, (int) ceil(strlen($word) / 2)));
+            $scores[] = "CASE WHEN strpos(titles.search_name, ?) > 0 THEN 4 WHEN strpos(' ' || titles.search_name, ?) > 0 THEN 1 ELSE 0 END";
+            array_push($bindings, $word, ' '.$prefix);
+        }
+
+        $genres = array_filter([...$words, implode('-', $words), $category], fn (string $slug) => $slug !== '');
+        if ($genres !== []) {
+            $hasGenre = DB::table('category_title')->join('categories', 'categories.id', '=', 'category_title.category_id')
+                ->whereColumn('category_title.title_id', 'titles.id')->whereIn('categories.slug', array_unique($genres));
+            $scores[] = 'CASE WHEN EXISTS ('.$hasGenre->toSql().') THEN 3 ELSE 0 END';
+            array_push($bindings, ...$hasGenre->getBindings());
+        }
+
+        $candidates = $this->featuredOrder($eligible->select('titles.*')
+            ->selectRaw(implode(' + ', $scores).' as related_score', $bindings)->orderByDesc('related_score'))->limit(6)->get();
+        $related = $candidates->where('related_score', '>', 0);
+
+        return $related->isNotEmpty()
+            ? ['titles' => $related, 'heading' => 'Títulos relacionados']
+            : ['titles' => $candidates, 'heading' => 'Destaques do catálogo'];
     }
 }

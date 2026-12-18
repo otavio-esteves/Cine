@@ -17,12 +17,17 @@
             <nav aria-label="Navegação principal">
                 <a href="{{ route('catalog.home') }}">Catálogo</a>
                 <a href="{{ route('catalog.library') }}">Minha lista</a>
+                @auth
+                    <a class="header-action header-avatar" href="{{ route('account.profile') }}" aria-label="Minha conta" title="Minha conta"><x-account-avatar :user="auth()->user()" /></a>
+                @endauth
             </nav>
         </header>
         <main class="editorial-content" id="principal" tabindex="-1">
-            @if (session('status'))
-                <p role="status">{{ session('status') }}</p>
-            @endif
+            @section('editorial-status')
+                @if (session('status'))
+                    <p role="status">{{ session('status') }}</p>
+                @endif
+            @show
             @yield('content')
         </main>
     @show

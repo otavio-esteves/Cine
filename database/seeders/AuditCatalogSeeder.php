@@ -39,7 +39,7 @@ final class AuditCatalogSeeder extends Seeder
                     'id' => $id, 'legacy_id' => $legacy, 'slug' => $slug, 'name' => $name, 'search_name' => Catalog::normalize($name),
                     'type' => $type, 'year' => 2026, 'synopsis' => self::PLACEHOLDER_SYNOPSIS,
                     'credits' => json_encode([['name' => 'Autor <Exemplo>', 'role' => 'Roteiro', 'url' => 'javascript:invalid']], JSON_THROW_ON_ERROR),
-                    'art_alt' => 'Faixas coloridas diagonais', 'art_approved' => true,
+                    'art_alt' => 'Faixas coloridas diagonais',
                     'duration_seconds' => $type === 'film' ? 30 : null,
                     'highlight_rank' => $rank + 1, 'published_at' => now(),
                 ]);
@@ -61,7 +61,7 @@ final class AuditCatalogSeeder extends Seeder
                 DB::table('media_versions')->insertOrIgnore([
                     'id' => $id, 'title_id' => $title, 'episode_id' => $episode, 'kind' => $kind, 'provider' => 'audit',
                     'source_ref' => $kind === 'art' ? 'Arte sintética local' : 'audit-hls',
-                    'state' => 'ready', 'rights_state' => 'approved', 'rights_ref' => 'Exemplo sintético local', 'withdrawal_limit_seconds' => 30,
+                    'state' => 'ready',
                 ]);
                 if ($kind === 'art') {
                     DB::table('art_contents')->insertOrIgnore(['version_id' => $id, 'mime_type' => 'image/png', 'encoded' => base64_encode($cover)]);
@@ -69,7 +69,7 @@ final class AuditCatalogSeeder extends Seeder
                     $caption = "WEBVTT\n\n00:00:00.000 --> 00:00:03.000\n[Som sintético]\n";
                     DB::table('caption_tracks')->insertOrIgnore([
                         'version_id' => $id, 'content' => $caption, 'sha256' => hash('sha256', $caption),
-                        'source_ref' => 'Legenda sintética local', 'reviewed_at' => now(), 'rights_ref' => 'Exemplo sintético local',
+                        'source_ref' => 'Legenda sintética local',
                     ]);
                 }
             }
@@ -99,12 +99,11 @@ final class AuditCatalogSeeder extends Seeder
 
         DB::table('media_versions')->insertOrIgnore([
             'id' => $version, 'title_id' => $title, 'kind' => 'art', 'provider' => 'audit', 'source_ref' => "Imagem sintética: $slug",
-            'sha256' => hash('sha256', $art), 'state' => 'ready', 'rights_state' => 'approved',
-            'rights_ref' => 'Capa gerada para a demonstração local', 'withdrawal_limit_seconds' => 30,
+            'sha256' => hash('sha256', $art), 'state' => 'ready',
         ]);
         DB::table('art_contents')->insertOrIgnore(['version_id' => $version, 'mime_type' => 'image/webp', 'encoded' => base64_encode($art)]);
         DB::table('titles')->where('id', $title)->where('active_art_id', $previous)->whereNull('withdrawn_at')
-            ->whereExists(DB::table('media_versions')->selectRaw('1')->where('id', $previous)->where('rights_state', 'approved'))
+            ->whereExists(DB::table('media_versions')->selectRaw('1')->where('id', $previous)->where('state', 'ready'))
             ->update(['active_art_id' => $version, 'art_alt' => $alt]);
         DB::table('titles')->where('id', $title)->where('active_art_id', $version)->where('synopsis', self::PLACEHOLDER_SYNOPSIS)
             ->update(['synopsis' => $synopsis]);

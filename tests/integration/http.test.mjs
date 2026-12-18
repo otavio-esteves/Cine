@@ -39,6 +39,25 @@ test('Chromium abre o catálogo Blade e usa o CSS compilado pelo Vite', async ()
         assert.match(stylesheet.headers()['cache-control'], /immutable/);
         assert.equal(await page.getByRole('heading', { level: 1 }).textContent(), 'Catálogo');
         assert.equal(await page.getByText('Nenhum título disponível no momento.').count(), 1);
+
+        const login = page.getByRole('link', { name: 'Entrar', exact: true });
+        for (const width of [1440, 1021, 801, 651, 390, 320]) {
+            await page.setViewportSize({ width, height: 800 });
+            const bounds = await login.boundingBox();
+            assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width, `Link de login fora da tela a ${width}px`);
+            assert.equal(new URL(await login.getAttribute('href'), baseURL).pathname, '/login');
+            assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), width);
+        }
+        await login.click();
+        const card = page.getByRole('region', { name: 'Entrar no painel' });
+        await card.getByRole('heading', { name: 'Entrar no painel' }).waitFor();
+        await card.getByRole('button', { name: 'Entrar' }).waitFor();
+        for (const width of [1440, 390, 320]) {
+            await page.setViewportSize({ width, height: 800 });
+            const bounds = await card.boundingBox();
+            assert.ok(bounds && Math.abs(bounds.x + bounds.width / 2 - width / 2) <= 2, `Card de login desalinhado a ${width}px`);
+            assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), width);
+        }
     } finally {
         await browser.close();
     }

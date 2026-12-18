@@ -11,19 +11,30 @@ use Laravel\Fortify\TwoFactorAuthenticatable;
  * @property string $name
  * @property string $email
  * @property string $password
+ * @property string|null $avatar
  * @property array<int, string> $roles
  * @property bool $active
  * @property int $session_version
  * @property string|null $two_factor_secret
  * @property Carbon|null $two_factor_confirmed_at
+ * @property Carbon|null $email_code_confirmed_at
  */
 final class User extends Authenticatable
 {
     use TwoFactorAuthenticatable;
 
-    public const ROLES = ['editor', 'reviewer', 'publisher', 'rights', 'identity'];
+    public const ROLES = ['editor', 'publisher', 'identity'];
 
-    protected $fillable = ['name', 'email', 'password', 'roles', 'active', 'session_version'];
+    public const AVATARS = [
+        'capivara' => 'Capivara',
+        'raposa' => 'Raposa',
+        'pinguim' => 'Pinguim',
+        'sapo' => 'Sapo',
+        'robo' => 'Robô',
+        'gato' => 'Gato',
+    ];
+
+    protected $fillable = ['name', 'email', 'password', 'avatar', 'roles', 'active', 'session_version'];
 
     protected $hidden = ['password', 'remember_token', 'two_factor_secret', 'two_factor_recovery_codes'];
 
@@ -31,7 +42,17 @@ final class User extends Authenticatable
     {
         return [
             'password' => 'hashed', 'roles' => 'array', 'active' => 'boolean',
-            'session_version' => 'integer', 'two_factor_confirmed_at' => 'datetime',
+            'session_version' => 'integer', 'two_factor_confirmed_at' => 'datetime', 'email_code_confirmed_at' => 'datetime',
         ];
+    }
+
+    public function usesEmailCode(): bool
+    {
+        return $this->email_code_confirmed_at !== null && ! $this->hasEnabledTwoFactorAuthentication();
+    }
+
+    public function hasConfirmedSecondFactor(): bool
+    {
+        return $this->hasEnabledTwoFactorAuthentication() || $this->email_code_confirmed_at !== null;
     }
 }

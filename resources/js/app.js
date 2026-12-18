@@ -1,23 +1,23 @@
 import Alpine from '@alpinejs/csp';
-import { initLibrary } from './library.js';
+import { initLibrary, playbackDefaults, readLocal, writeLocal } from './library.js';
 
 const { document, location, history, matchMedia } = globalThis;
 
 Alpine.data('highlights', () => ({
     index: 0,
-    timer: null,
     checkTimer: null,
     check: null,
     slides: [],
     status: '',
-    rotationLabel: 'Iniciar rotação',
+    rotationLabel: 'Iniciar destaques',
     init() {
         this.slides = Array.from(this.$root.querySelectorAll('[data-slide]'));
         this.checkTimer = globalThis.setInterval(() => void this.refresh(), 30000);
         if (this.slides.length < 2) return;
         this.$root.querySelector('[data-highlight-controls]').hidden = false;
         this.render();
-        if (!matchMedia('(prefers-reduced-motion: reduce)').matches) this.play();
+        this.syncVisibility();
+        if (readLocal('rotateHighlights', playbackDefaults.rotateHighlights) && !matchMedia('(prefers-reduced-motion: reduce)').matches) this.play();
     },
     destroy() {
         this.pause();
@@ -81,20 +81,26 @@ Alpine.data('highlights', () => ({
         const index = this.slides.findIndex(slide => slide.dataset.highlightId === id);
         if (index >= 0) this.move(index - this.index);
     },
+    advance(event) {
+        if (event.animationName === 'highlight-progress' && event.currentTarget.hasAttribute('aria-current') && this.$root.hasAttribute('data-rotating')) {
+            this.move(1, false);
+        }
+    },
+    syncVisibility() {
+        this.$root.toggleAttribute('data-rotation-hidden', document.hidden);
+    },
+    pauseOnFocus(event) {
+        if (!event.target.closest('.hero-rotation')) this.pause();
+    },
     play() {
-        this.timer = globalThis.setInterval(() => {
-            if (!document.hidden && !document.querySelector('dialog[open]') && !this.$root.matches(':hover')) this.move(1, false);
-        }, 15000);
         this.$root.setAttribute('data-rotating', '');
         this.rotationLabel = 'Pausar destaques';
     },
     pause() {
-        globalThis.clearInterval(this.timer);
-        this.timer = null;
         this.$root.removeAttribute('data-rotating');
         this.rotationLabel = 'Iniciar destaques';
     },
-    toggle() { if (this.timer === null) this.play(); else this.pause(); },
+    toggle() { if (this.$root.hasAttribute('data-rotating')) this.pause(); else this.play(); },
 }));
 
 function resolveLegacy() {
@@ -129,7 +135,8 @@ function initFocus() {
             const link = [...document.querySelectorAll('[data-title-link]')].find(item => item.dataset.titleLink === history.state.cineFocus && !item.closest('[hidden]'));
             link?.focus();
         } else if (location.pathname.startsWith('/title/') || ['/search', '/explorar', '/filmes', '/series', '/curtas'].includes(location.pathname)) {
-            document.querySelector('#page-heading')?.focus();
+            const episodes = location.hash === '#episodes-title' ? document.getElementById('episodes-title') : null;
+            (episodes ?? document.getElementById('page-heading'))?.focus();
         }
     };
     globalThis.addEventListener('pageshow', restore);
@@ -214,6 +221,27 @@ function initSearch() {
     });
 }
 
+document.querySelector('[data-account-feedback]')?.focus();
+
+const preferences = document.querySelector('[data-account-preferences]');
+if (preferences) {
+    const status = preferences.querySelector('[role=status]');
+    for (const input of preferences.querySelectorAll('input[type=checkbox]')) {
+        input.checked = readLocal(input.name, playbackDefaults[input.name]) === true;
+        input.addEventListener('change', () => {
+            if (writeLocal(input.name, input.checked)) {
+                status.dataset.state = 'saved';
+                status.textContent = input.checked ? input.dataset.on : input.dataset.off;
+            } else {
+                input.checked = !input.checked;
+                status.dataset.state = 'failed';
+                status.textContent = 'O navegador não conseguiu salvar a preferência.';
+            }
+        });
+    }
+    preferences.hidden = false;
+}
+
 if (!resolveLegacy()) {
     initLibrary(document);
     initFocus();
@@ -228,31 +256,133 @@ if (!resolveLegacy()) {
     Alpine.start();
 }
 
-for (const form of document.querySelectorAll('[data-vod-upload]')) {
+async function sendVideoPart(url, file, uploadId, start, end) {
+    const headers = {
+        'Content-Type': 'video/mp4',
+        'Content-Range': `bytes ${start}-${end - 1}/${file.size}`,
+        'Upload-Id': uploadId,
+    };
+    const body = file.slice(start, end);
+    const expectedStatus = end === file.size ? 202 : 204;
+    for (let attempt = 0; attempt < 4; attempt++) {
+        const response = await globalThis.fetch(url, { method: 'PUT', headers, body }).catch(() => null);
+        if (response?.status === expectedStatus) return;
+        if (response?.status === 507) throw new Error('O servidor está sem espaço para receber este arquivo.');
+        if (response?.status === 409) throw new Error('O envio foi interrompido. Selecione o arquivo novamente para reiniciar.', { cause: 409 });
+        if (response && response.status !== 429 && response.status < 500) throw new Error('O provedor recusou o arquivo.');
+        if (attempt < 3) await new Promise(resolve => globalThis.setTimeout(resolve, 1000 * 2 ** attempt));
+    }
+    throw new Error('O envio foi interrompido. Clique em Enviar ao provedor para tentar continuar.');
+}
+
+function videoProblem(file, maxBytes) {
+    if (!file) return '';
+    if (file.size === 0) return 'O arquivo está vazio.';
+    if (!/\.mp4$/i.test(file.name)) return 'Escolha um vídeo no formato MP4.';
+    if (maxBytes && file.size > maxBytes) {
+        const gibibytes = maxBytes >= 1024 ** 3;
+        const limit = maxBytes / (gibibytes ? 1024 ** 3 : 1024 ** 2);
+        return `O arquivo excede o limite de ${limit.toLocaleString('pt-BR')} ${gibibytes ? 'GiB' : 'MiB'}.`;
+    }
+    return '';
+}
+
+async function uploadRequest(url, csrf, body) {
+    const response = await globalThis.fetch(url, {
+        method: 'POST', credentials: 'same-origin', body,
+        headers: { Accept: 'application/json', 'X-CSRF-TOKEN': csrf },
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) throw new Error(Object.values(data?.errors ?? {})[0]?.[0] ?? data?.message ?? 'Não foi possível salvar o envio.');
+    return data;
+}
+
+async function transferVideo(endpoint, csrf, file, transfer, status) {
+    const ticket = await uploadRequest(endpoint, csrf);
+    const url = new globalThis.URL(ticket.url, location.origin);
+    if (url.origin !== location.origin || !url.pathname.startsWith('/vod/upload/')) throw new Error('Endereço de upload inválido.');
+    const problem = videoProblem(file, ticket.maxBytes);
+    if (problem) throw new Error(problem);
+
+    if (Number.isSafeInteger(ticket.chunkBytes) && ticket.chunkBytes > 0) {
+        transfer.id ??= globalThis.crypto.randomUUID();
+        while (transfer.offset < file.size) {
+            status.textContent = `Enviando vídeo… ${Math.floor(transfer.offset * 100 / file.size)}%`;
+            const end = Math.min(transfer.offset + ticket.chunkBytes, file.size);
+            await sendVideoPart(url, file, transfer.id, transfer.offset, end);
+            transfer.offset = end;
+        }
+    } else {
+        const upload = await globalThis.fetch(url, { method: 'PUT', body: file, headers: { 'Content-Type': 'video/mp4' } });
+        if (!upload.ok) throw new Error('O provedor recusou o arquivo.');
+    }
+}
+
+for (const form of document.querySelectorAll('[data-editorial-upload]')) {
+    const input = form.querySelector('[data-video-file]');
+    const status = form.querySelector('[role=status]');
+    const button = form.querySelector('button');
+    const submitLabel = button.querySelector('span');
+    const savedWork = form.querySelector('[data-saved-work]');
+    const cover = form.querySelector('[name=image]');
+    const fields = [...form.querySelectorAll('input, textarea, select')].filter(field => !field.disabled && field.type !== 'hidden');
+    let transfer = { offset: 0 };
+    let saved;
+
+    function updateSubmitLabel() {
+        submitLabel.textContent = input.files.length || cover.files.length ? 'Salvar e enviar' : 'Salvar ficha';
+    }
+    input.addEventListener('change', updateSubmitLabel);
+    cover.addEventListener('change', updateSubmitLabel);
+
     form.addEventListener('submit', async event => {
         event.preventDefault();
-        const file = form.querySelector('input[type=file]').files[0];
-        const status = form.querySelector('[role=status]');
-        const button = form.querySelector('button');
-        if (!file) return;
+        if (button.disabled) return;
+        const file = input.files[0];
+        const problem = videoProblem(file, Number(form.dataset.maxBytes));
+        if (problem) {
+            status.textContent = problem;
+            return;
+        }
+        const csrf = form.querySelector('[name=_token]').value;
+        const body = new globalThis.FormData(form);
+        if (file) body.set('video_name', file.name);
         button.disabled = true;
-        status.textContent = 'Preparando envio…';
+        for (const field of fields) field.disabled = true;
+        status.textContent = 'Salvando obra…';
         try {
-            const response = await globalThis.fetch(form.action, {
-                method: 'POST', credentials: 'same-origin',
-                headers: { Accept: 'application/json', 'X-CSRF-TOKEN': form.querySelector('[name=_token]').value },
-            });
-            if (!response.ok) throw new Error('Envio recusado');
-            const ticket = await response.json();
-            const url = new globalThis.URL(ticket.url, location.origin);
-            if (url.origin !== location.origin || !url.pathname.startsWith('/vod/upload/') || file.size > ticket.maxBytes) throw new Error('Arquivo fora do limite');
-            const upload = await globalThis.fetch(url, { method: 'PUT', body: file, headers: { 'Content-Type': 'video/mp4' } });
-            if (!upload.ok) throw new Error('O provedor recusou o arquivo');
-            status.textContent = 'Original recebido. A versão aguarda processamento e revisão.';
+            saved ??= await uploadRequest(form.action, csrf, body);
+            if (file && saved.ticketUrl) await transferVideo(saved.ticketUrl, csrf, file, transfer, status);
+            status.textContent = file ? 'Vídeo recebido para processamento.' : 'Obra salva.';
+            location.assign(saved.destination);
         } catch (error) {
-            status.textContent = error.message;
-        } finally {
             button.disabled = false;
+            if (saved) {
+                if (error.cause === 409) transfer = { offset: 0 };
+                status.textContent = error.cause === 409
+                    ? 'O envio foi interrompido. Clique em Continuar envio para reiniciar.' : error.message;
+                submitLabel.textContent = 'Continuar envio';
+                savedWork.href = saved.destination;
+                savedWork.hidden = false;
+            } else {
+                for (const field of fields) field.disabled = false;
+                status.textContent = error.message;
+            }
         }
     });
+}
+
+function openFichaSection() {
+    const id = location.hash.slice(1);
+    const target = document.getElementById(id);
+    if (!target) return;
+    for (let details = target.closest('details'); details; details = details.parentElement?.closest('details')) {
+        details.open = true;
+    }
+    if (target.closest('details')) target.scrollIntoView({ block: 'nearest' });
+}
+
+if (document.querySelector('.editorial-ficha')) {
+    openFichaSection();
+    globalThis.addEventListener('hashchange', openFichaSection);
 }

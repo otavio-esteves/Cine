@@ -6,6 +6,7 @@ use App\Operations\RestoreDecisions;
 use Database\Seeders\AuditCatalogSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 
 uses(DatabaseTransactions::class);
 
@@ -25,7 +26,7 @@ it('reaplica decisões ausentes mesmo com ID anterior a eventos presentes na có
     $this->get('/title/estacao-das-orquideas')->assertNotFound();
     expect(DB::table('restore_receipts')->where('event_id', $earlier)->count())->toBe(1);
     expect($restore->export()->keyBy('id')->get($earlier))->toMatchObject([
-        'action' => 'rights.revoked', 'resource' => AuditCatalogSeeder::VIDEO,
+        'action' => 'media.withdrawn', 'resource' => AuditCatalogSeeder::VIDEO,
     ]);
 });
 
@@ -55,4 +56,25 @@ it('invalida convites e credenciais de recuperação anteriores', function () {
         ->and($user->two_factor_secret)->toBeNull();
     expect(DB::table('editorial_invites')->where('id', $invites['consumido'])->value('used_at'))->not->toBeNull();
     expect(DB::table('editorial_invites')->where('id', $invites['anterior'])->where('expires_at', '>', now())->exists())->toBeFalse();
+});
+
+it('recupera a última conta de identidade no banco de restauração e exige novo autenticador', function () {
+    $user = User::query()->create([
+        'name' => 'Identidade restaurada', 'email' => 'identidade@cine.invalid',
+        'password' => 'senha-antiga-sintetica', 'roles' => ['identity'], 'active' => false,
+    ]);
+    $user->forceFill(['two_factor_secret' => encrypt('anterior'), 'two_factor_confirmed_at' => now()])->save();
+    $arguments = ['email' => $user->email, '--new-email' => 'identidade-recuperada@cine.invalid'];
+    $this->artisan('cine:recover-identity', $arguments)->assertFailed();
+    config(['cine.restore_mode' => true]);
+    $password = 'senha-nova-sintetica';
+    $this->artisan('cine:recover-identity', $arguments)
+        ->expectsQuestion('Nova senha administrativa (mínimo 14 caracteres e máximo 72 bytes)', $password)
+        ->expectsQuestion('Confirme a nova senha', $password)->assertSuccessful();
+
+    expect($user->refresh()->active)->toBeTrue()->and($user->session_version)->toBe(2)
+        ->and($user->two_factor_secret)->toBeNull()->and(Hash::check($password, $user->password))->toBeTrue();
+    $this->post('/login', ['email' => $user->email, 'password' => $password])->assertRedirect('/conta');
+    $this->get('/admin')->assertRedirect('/admin/security');
+    expect(DB::table('audit_events')->where('action', 'identity.operator_recovery')->where('resource', (string) $user->id)->exists())->toBeTrue();
 });

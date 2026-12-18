@@ -1,4 +1,4 @@
-import { readLocal, writeLocal } from './library.js';
+import { playbackDefaults, readLocal, writeLocal } from './library.js';
 
 const { document, location } = globalThis;
 const root = document.querySelector('[data-player]');
@@ -35,6 +35,28 @@ function init(player) {
     let playWanted = false;
     let renewalTimer;
     let lastRenewPosition = null;
+    let selectedQuality = '-1';
+
+    function showQualities(levels) {
+        for (const [index, level] of levels.entries()) {
+            const height = level.height ? String(level.height) + 'p' : 'Variante ' + (index + 1);
+            const original = new globalThis.URL(level.url, location.origin).pathname.endsWith('/original.m3u8');
+            quality.add(new globalThis.Option(original ? 'Original · ' + height : height, String(index)));
+        }
+        qualityLabel.hidden = levels.length < 2;
+        if (Number(selectedQuality) >= levels.length) selectedQuality = '-1';
+        quality.value = selectedQuality;
+    }
+
+    async function nativeQualities(url, signal) {
+        const response = await globalThis.fetch(url, { signal, credentials: 'same-origin' });
+        if (!response.ok) throw new Error('Acesso recusado');
+        const manifest = await response.text();
+        const entries = manifest.matchAll(/^#EXT-X-STREAM-INF:[^\r\n]*\bRESOLUTION=\d+x(\d+)[^\r\n]*\r?\n(leve\.m3u8|original\.m3u8)[ \t]*\r?$/gm);
+        return [...entries].map(([, height, path]) => ({
+            height: Number(height), url: deliveryUrl(new globalThis.URL(path, url), '/vod/play/'),
+        }));
+    }
 
     function cleanup() {
         sourceReady = false;
@@ -98,21 +120,23 @@ function init(player) {
                 track.label = item.label;
                 track.srclang = item.language;
                 track.src = deliveryUrl(item.url, '/captions/');
-                track.default = readLocal('captions', false) === true;
+                track.default = readLocal('captions', playbackDefaults.captions) === true;
                 video.append(track);
             }
             if (video.canPlayType('application/vnd.apple.mpegurl')) {
-                video.src = url;
+                const levels = await nativeQualities(url, attempt.signal);
+                if (attempt.signal.aborted) return;
+                showQualities(levels);
+                video.src = levels[Number(selectedQuality)]?.url ?? url;
             } else {
                 const { default: Hls } = await import('hls.js');
                 if (attempt.signal.aborted) return;
                 if (!Hls.isSupported()) throw new Error('HLS indisponível');
                 engine = new Hls();
                 engine.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
-                    for (const [index, level] of data.levels.entries()) {
-                        quality.add(new globalThis.Option(`${level.height || 'Variante'}${level.height ? 'p' : ' ' + (index + 1)}`, String(index)));
-                    }
-                    qualityLabel.hidden = data.levels.length < 2;
+                    showQualities(data.levels.map(level => ({ height: level.height, url: level.url[0] })));
+                    engine.startLevel = Number(selectedQuality);
+                    if (selectedQuality !== '-1') engine.loadLevel = Number(selectedQuality);
                 });
                 engine.on(Hls.Events.ERROR, (_, data) => {
                     if (data.fatal && !attempt.signal.aborted) recover();
@@ -158,7 +182,15 @@ function init(player) {
 
     const start = () => { lastRenewPosition = null; void load(true); };
     button.addEventListener('click', start);
-    quality.addEventListener('change', () => { if (engine) engine.currentLevel = Number(quality.value); });
+    quality.addEventListener('change', () => {
+        selectedQuality = quality.value;
+        if (engine) engine.currentLevel = Number(selectedQuality);
+        else if (sourceReady) {
+            resume = video.currentTime;
+            lastRenewPosition = null;
+            void load(!video.paused);
+        }
+    });
     const playPause = () => {
         playWanted = video.paused;
         if (playWanted) {
@@ -231,7 +263,7 @@ function init(player) {
     video.addEventListener('loadedmetadata', () => {
         const stored = viewingState();
         const progress = stored[player.dataset.entry] ?? stored[player.dataset.legacy];
-        if (resume === null && progress && Number.isFinite(progress.time) && !progress.finished
+        if (resume === null && readLocal('resumePlayback', playbackDefaults.resumePlayback) && progress && Number.isFinite(progress.time) && !progress.finished
             && (progress.version === version || (!progress.version && Math.abs(progress.duration - video.duration) <= 1))) {
             resume = progress.time;
         }

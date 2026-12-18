@@ -17,11 +17,16 @@ class AppServiceProvider extends ServiceProvider
             'database.connections.pgsql.sslrootcert' => config('cine.pgsql_sslrootcert'),
         ]);
 
-        foreach (['catalog-search' => 90, 'catalog-highlights' => 90, 'identity-invites' => 10,
+        RateLimiter::for('catalog-search', fn (Request $request) => $request->routeIs('catalog.search', 'catalog.suggestions') || $request->query->has('q')
+            ? Limit::perMinute(90)->by((string) $request->ip())
+            : Limit::none());
+        foreach (['catalog-highlights' => 90, 'identity-invites' => 10,
             'vod-authorization' => 60, 'vod-webhook' => 120] as $name => $limit) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($limit)->by((string) $request->ip()));
         }
-        RateLimiter::for('vod-upload', fn (Request $request) => Limit::perMinute(10)->by((string) $request->user()?->getAuthIdentifier()));
+        foreach (['vod-upload' => 10, 'identity-settings' => 5, 'identity-email-confirmation' => 5] as $name => $limit) {
+            RateLimiter::for($name, fn (Request $request) => Limit::perMinute($limit)->by((string) $request->user()?->getAuthIdentifier()));
+        }
 
         if ($this->app->environment('local')) {
             Vite::useHotFile(base_path('vite-local/hot'));

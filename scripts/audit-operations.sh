@@ -14,8 +14,8 @@ printf 'SHA-256 do original sintético restaurado conferido.\n'
 "${audit_compose[@]}" exec -T db sh -ec 'pg_restore --exit-on-error --no-owner -U "$POSTGRES_USER" -d cine_restore' < "$audit_dir/catalog.dump"
 before=$("${audit_compose[@]}" exec -T db sh -ec '
     psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d cine_restore -Atc "$1"
-' sh "SELECT rights_state FROM media_versions WHERE id = '10000000-0000-4000-8000-000000000004';")
-[[ $before == approved ]]
+' sh "SELECT withdrawn_at IS NULL FROM titles WHERE id = '10000000-0000-4000-8000-000000000001';")
+[[ $before == t ]]
 chmod 644 "$audit_dir/decisions.jsonl"
 for replay in 1 2; do
     "${audit_compose[@]}" run --rm -T --no-deps -e DB_DATABASE=cine_restore -e CINE_RESTORE_MODE=true \
@@ -37,7 +37,7 @@ export CINE_OPERATIONS_TLS_DIR="$audit_dir/tls"
 mkdir -m 755 "$CINE_OPERATIONS_TLS_DIR"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=edge' -addext 'subjectAltName=DNS:edge' \
     -keyout "$CINE_OPERATIONS_TLS_DIR/key.pem" -out "$CINE_OPERATIONS_TLS_DIR/cert.pem" 2>/dev/null
-chmod 644 "$CINE_OPERATIONS_TLS_DIR"/{key,cert}.pem
+chmod 644 "$CINE_OPERATIONS_TLS_DIR"/{key.pem,cert.pem}
 operations_compose=("${audit_compose[@]}" -f "$root/compose.operations-audit.yaml" --profile operations)
 "${operations_compose[@]}" up -d --wait edge
 edge_id=$("${operations_compose[@]}" ps -q edge)

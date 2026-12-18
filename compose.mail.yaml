@@ -1,0 +1,18 @@
+services:
+  app:
+    environment:
+      CINE_EMAIL_CODE_ENABLED: "true"
+      MAIL_MAILER: smtp
+      MAIL_URL: smtp://mail:1025?timeout=5
+  mail:
+    image: ghcr.io/axllent/mailpit:v1.33.1@sha256:aef2aacc11f075ec0fb6874275ee4a421e688e11a96ebb296134d1735c7761ce
+    ports:
+      - "127.0.0.1:${CINE_MAIL_PORT:-8025}:8025"
+    networks: [front]
+    environment:
+      MP_MAX_MESSAGES: "30"
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: 64m

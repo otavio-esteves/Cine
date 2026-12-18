@@ -25,7 +25,8 @@ x-production-environment: &production-environment
 services:
   app:
     <<: *production-application
-    environment: *production-environment
+    environment:
+      <<: *production-environment
   worker:
     <<: *production-application
     environment: *production-environment
