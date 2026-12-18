@@ -1,0 +1,21 @@
+# Sobreponha ao Compose de auditoria. Crie .local/vod com acesso de escrita para o UID 1000.
+x-upload-limit: &upload-limit
+  CINE_VOD_UPLOAD_MAX_BYTES: "2147483648"
+
+services:
+  app:
+    environment: *upload-limit
+  scheduler:
+    environment: *upload-limit
+  vod:
+    environment:
+      <<: *upload-limit
+      CINE_VOD_STORAGE_PATH: /srv/media
+      CINE_VOD_FULL_PLAYBACK: "true"
+    mem_limit: 512m
+    volumes:
+      - type: bind
+        source: ./.local/vod
+        target: /srv/media
+        bind:
+          create_host_path: false
