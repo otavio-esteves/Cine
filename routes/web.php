@@ -10,6 +10,7 @@ use App\Http\Controllers\MediaController;
 use App\Http\Controllers\VodController;
 use App\Http\Middleware\ActiveAccount;
 use App\Http\Middleware\ConfirmedSecondFactor;
+use App\Vod\EmbeddedVideo;
 use App\Vod\VodGateway;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
@@ -42,9 +43,12 @@ Route::prefix('conta')->name('account.')->middleware(['auth', ActiveAccount::cla
     });
     Route::post('/email/confirmar', [AccountController::class, 'confirmEmail'])->middleware('throttle:identity-email-confirmation')->name('email.confirm');
 });
-if (app(VodGateway::class)->enabled()) {
+$vodEnabled = app(VodGateway::class)->enabled();
+if ($vodEnabled || EmbeddedVideo::hosts() !== []) {
     Route::get('/watch/{slug}/episodes/{episode}', [VodController::class, 'watch'])->whereUuid('episode')->name('watch.episode');
     Route::get('/watch/{slug}', [VodController::class, 'watch'])->name('watch.title');
+}
+if ($vodEnabled) {
     Route::post('/playback/{version}/authorize', [VodController::class, 'authorizePlayback'])->whereUuid('version')->middleware('throttle:vod-authorization')->name('playback.authorize');
     Route::get('/captions/{version}/pt-BR.vtt', [CaptionController::class, 'show'])->whereUuid('version')->middleware('signed:relative')->name('playback.captions');
     Route::get('/__cine/vod/allowed/{version}', [VodController::class, 'allowed'])->whereUuid('version');

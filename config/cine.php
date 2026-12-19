@@ -11,6 +11,7 @@ return [
     'vod_gateway_url' => env('CINE_VOD_GATEWAY_URL'),
     'vod_upload_max_bytes' => env('CINE_VOD_UPLOAD_MAX_BYTES', 8 * 1024 * 1024),
     'link_hosts' => array_filter(array_map(trim(...), explode(',', (string) env('CINE_LINK_HOSTS', '')))),
+    'embed_hosts' => array_filter(array_map(trim(...), explode(',', (string) env('CINE_EMBED_HOSTS', '')))),
     'pgsql_sslmode' => env('DB_SSLMODE', 'prefer'),
     'pgsql_sslrootcert' => env('DB_SSLROOTCERT'),
     'revision' => is_file(base_path('REVISION')) ? trim(file_get_contents(base_path('REVISION')) ?: '') : '',

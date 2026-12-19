@@ -2,6 +2,7 @@
     $locked = isset($record->published_at) && !$record->withdrawn_at;
     $series = ($record->type ?? 'film') === 'series';
     $videoAllowed = $vod->enabled() && (!$series || $episodes->isNotEmpty());
+    $embedAllowed = \App\Vod\EmbeddedVideo::hosts() !== [] && (!$series || $episodes->isNotEmpty());
     $maxBytes = $vod->uploadLimit();
     $videoLimit = $maxBytes >= 1073741824 ? number_format($maxBytes / 1073741824, 1, ',', '.').' GiB' : number_format($maxBytes / 1048576, 1, ',', '.').' MiB';
 @endphp
@@ -15,7 +16,7 @@
         @include('admin.category-select', ['fieldClass' => 'editorial-field-full'])
         <label class="editorial-field-full">Sinopse <textarea name="synopsis" maxlength="4000" rows="4">{{ old('season_id') ? ($record->synopsis ?? '') : old('synopsis', $record->synopsis ?? '') }}</textarea></label>
         <label class="editorial-field-full">Observações <textarea name="editorial_notes" maxlength="2048" rows="3">{{ old('editorial_notes', $record->editorial_notes ?? '') }}</textarea></label>
-        @if ($series && $videoAllowed)
+        @if ($series && ($videoAllowed || $embedAllowed))
             <label class="editorial-field-full">Episódio <select name="episode_id">
                 <option value="">Selecione para anexar um vídeo</option>
                 @foreach ($episodes as $episode)
@@ -35,7 +36,11 @@
                 <small>Envio de vídeo indisponível.</small>
             @endif
         </label>
+        @if ($embedAllowed)
+            <label class="editorial-field-full">Link do player externo <input type="url" name="embed_url" maxlength="2048" value="{{ old('embed_url') }}">
+                <small>Use o endereço HTTPS do player, o valor de <code>src</code> no iframe.</small>
             </label>
+        @endif
     </div>
     <div class="editorial-publish-actions">
         @can('editorial', 'publisher')

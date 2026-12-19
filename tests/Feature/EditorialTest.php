@@ -35,6 +35,47 @@ function editorialUser(array $roles, bool $confirmed = true): User
     return $user->refresh();
 }
 
+it('publica um player externo permitido e isola a incorporação da reprodução HLS', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    config(['cine.embed_hosts' => ['player.example.invalid', 'secondary.example.invalid']]);
+    $actor = editorialUser(['editor', 'publisher']);
+    $this->actingAs($actor)->withSession(['identity.version' => 1, 'identity.mfa' => [$actor->id, 1]]);
+    $title = AuditCatalogSeeder::FILM;
+    $route = route('admin.upload.update', $title);
+    $metadata = ['name' => 'Estação das Orquídeas', 'slug' => 'estacao-das-orquideas', 'revision' => 1, 'publish' => 1];
+    $url = 'https://player.example.invalid/watch/42';
+    $this->get(route('admin.title', $title))->assertOk()->assertSee('Link do player externo');
+
+    foreach (['https://player.example.invalid.other.invalid/watch/42', 'http://player.example.invalid/watch/42', '<iframe src="'.$url.'"></iframe>'] as $invalid) {
+        $this->postJson($route, $metadata + ['embed_url' => $invalid])->assertUnprocessable()->assertJsonValidationErrors('embed_url');
+    }
+    $this->postJson($route, $metadata + ['embed_url' => $url, 'video_name' => 'original.mkv'])
+        ->assertUnprocessable()->assertJsonValidationErrors('embed_url');
+
+    $this->postJson($route, $metadata + ['embed_url' => $url])->assertOk()->assertJsonPath('ticketUrl', null);
+    $version = DB::table('titles')->where('id', $title)->value('active_video_id');
+    $this->assertDatabaseHas('media_versions', ['id' => $version, 'provider' => 'embed', 'source_ref' => $url, 'state' => 'ready']);
+    $this->assertDatabaseMissing('pending_publications', ['video_id' => $version]);
+    $watch = $this->get('/watch/estacao-das-orquideas')->assertOk()->assertSee('src="'.$url.'"', false)
+        ->assertSee('sandbox="allow-scripts allow-same-origin"', false)->assertDontSee('data-player', false);
+    expect($watch->headers->get('Content-Security-Policy'))->toEndWith('frame-src https://player.example.invalid;');
+    $this->postJson('/playback/'.$version.'/authorize')->assertNotFound();
+    $this->get('/title/estacao-das-orquideas')->assertOk()->assertSee('Assistir agora');
+
+    $series = AuditCatalogSeeder::SERIES;
+    $episode = AuditCatalogSeeder::EPISODE;
+    $seriesMetadata = ['name' => 'Relógio de Papel', 'slug' => 'relogio-de-papel', 'revision' => 1, 'publish' => 1, 'embed_url' => $url];
+    $this->postJson(route('admin.upload.update', $series), $seriesMetadata)->assertUnprocessable()->assertJsonValidationErrors('embed_url');
+    $this->postJson(route('admin.upload.update', $series), $seriesMetadata + ['episode_id' => $episode])->assertOk()->assertJsonPath('ticketUrl', null);
+    $this->get('/watch/relogio-de-papel/episodes/'.$episode)->assertOk()->assertSee('src="'.$url.'"', false);
+
+    config(['cine.vod_enabled' => false]);
+    $this->get('/watch/estacao-das-orquideas')->assertOk()->assertSee('src="'.$url.'"', false);
+    config(['cine.embed_hosts' => ['secondary.example.invalid']]);
+    $this->get('/watch/estacao-das-orquideas')->assertNotFound();
+    $this->get('/watch/relogio-de-papel/episodes/'.$episode)->assertNotFound();
+});
+
 it('exige MFA e papel mesmo nas rotas enviadas diretamente', function () {
     $title = AuditCatalogSeeder::FILM;
     $this->seed(AuditCatalogSeeder::class);

@@ -35,6 +35,7 @@ x-app-settings: &app-settings
     SESSION_SECURE_COOKIE: ${SESSION_SECURE_COOKIE:-true}
     QUEUE_CONNECTION: redis
     REDIS_QUEUE_RETRY_AFTER: "90"
+    CINE_EMBED_HOSTS: ${CINE_EMBED_HOSTS:-}
   networks: [data]
   healthcheck: &readiness
     test: [CMD, php, artisan, cine:ready]

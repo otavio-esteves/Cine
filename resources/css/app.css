@@ -46,6 +46,10 @@ select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent);
 
 .watch-shell { padding: 0; }
 .player-stage { height: 100dvh; }
+.player-embed { display: grid; grid-template-rows: auto 1fr; gap: 16px; min-height: 100dvh; padding: 16px var(--pad); }
+.player-embed header { display: flex; align-items: center; gap: 14px; }
+.player-embed h1 { margin: 0; font-size: clamp(16px,2vw,22px); }
+.player-embed iframe { place-self: center; width: min(100%, 1200px, calc((100dvh - 100px) * 16 / 9)); aspect-ratio: 16 / 9; border: 0; border-radius: 12px; background: #000; }
 .player-start { position: absolute; inset: 50% 18px auto; transform: translateY(-50%); display: grid; justify-items: center; gap: 9px; text-align: center; pointer-events: none; }
 .player-start :is(button,[data-player-status]) { pointer-events: auto; }
 .player-start p { margin: 0; padding: 6px 12px; border-radius: 8px; background: var(--control-fill); }

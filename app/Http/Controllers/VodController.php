@@ -6,6 +6,7 @@ use App\Catalog\Catalog;
 use App\Editorial\Audit;
 use App\Editorial\Publication;
 use App\Vod\CaptionTrack;
+use App\Vod\EmbeddedVideo;
 use App\Vod\Playback;
 use App\Vod\Reconcile;
 use App\Vod\VodGateway;
@@ -22,13 +23,20 @@ final class VodController
 {
     public function watch(Request $request, string $slug, Catalog $catalog, VodGateway $vod, Playback $playback, ?string $episode = null): View
     {
-        abort_unless($vod->enabled(), 404);
         $title = $catalog->title($slug);
         $viewing = $episode === null
             ? $title
             : $catalog->episodes()->where('episodes.id', $episode)->where('seasons.title_id', $title->id)->first(['episodes.*', 'seasons.number as season_number']);
         $media = $viewing?->active_video_id === null ? null : $playback->publicVersion($viewing->active_video_id, $catalog);
-        abort_if($media === null || ! $vod->supports($media->provider), 404);
+        abort_if($media === null, 404);
+        if ($media->provider === EmbeddedVideo::PROVIDER) {
+            $embed = EmbeddedVideo::resolve($media->source_ref, $request->getHost());
+            abort_if($embed === null, 404);
+            $request->attributes->set('cine.embed_origin', $embed['origin']);
+
+            return view('catalog.watch-embed', compact('title', 'viewing', 'embed'));
+        }
+        abort_unless($vod->enabled() && $vod->supports($media->provider), 404);
 
         return view('catalog.watch', compact('title', 'viewing'));
     }

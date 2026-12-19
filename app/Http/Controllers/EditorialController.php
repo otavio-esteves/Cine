@@ -8,6 +8,7 @@ use App\Editorial\MediaRegistration;
 use App\Editorial\Publication;
 use App\Editorial\TitleDeletion;
 use App\Models\User;
+use App\Vod\EmbeddedVideo;
 use App\Vod\Playback;
 use App\Vod\VodGateway;
 use Illuminate\Contracts\View\View;
@@ -107,7 +108,7 @@ final class EditorialController
         $focus ??= $record->type === 'film' ? $videos->first() : null;
         $videoStatuses = $videos->filter(fn ($video) => in_array($video->state, ['pending', 'uploading'], true)
             || ($video === $focus && $video->state !== 'ready'));
-        $captionVersions = $videos->where('state', 'ready');
+        $captionVersions = $videos->where('state', 'ready')->where('provider', '!=', EmbeddedVideo::PROVIDER);
         $tracks = DB::table('caption_tracks')->whereIn('version_id', $captionVersions->pluck('id'))
             ->get(['version_id', 'source_ref', 'withdrawn_at', 'needs_review'])->keyBy('version_id');
         $publicationOptions = Gate::allows('editorial', 'publisher') ? $publication->options($record) : null;
@@ -127,21 +128,27 @@ final class EditorialController
             'synopsis' => self::SYNOPSIS_RULES,
             'editorial_notes' => 'nullable|string|max:2048', 'image' => 'nullable|'.MediaRegistration::COVER_RULES,
             'video_name' => ['nullable', 'string', 'max:255', 'regex:/\.(mp4|mkv)$/iD'], 'episode_id' => 'nullable|uuid',
+            'embed_url' => 'nullable|string|max:2048|prohibits:video_name',
             'publish' => 'sometimes|boolean',
         ], self::TITLE_MESSAGES + [
             'video_name.regex' => 'Escolha um vídeo no formato MP4 ou MKV.',
             'image.uploaded' => 'Envie uma capa de até 768 KiB.',
             'image.max' => 'Envie uma capa de até 768 KiB.',
             'image.dimensions' => 'A capa deve ter até 4096 pixels de largura e de altura.',
+            'embed_url.prohibits' => 'Envie um arquivo ou informe o link do player externo.',
         ]);
         $publish = $request->boolean('publish');
         if ($publish) {
             Gate::authorize('editorial', 'publisher');
         }
         abort_if(isset($data['video_name']) && ! $vod->enabled(), 503, 'O provedor de vídeo está indisponível.');
+        $embed = isset($data['embed_url']) ? EmbeddedVideo::resolve($data['embed_url'], $request->getHost()) : null;
+        if (isset($data['embed_url']) && $embed === null) {
+            throw ValidationException::withMessages(['embed_url' => 'Informe um link HTTPS de um provedor permitido.']);
+        }
         $id = $title ?? Str::uuid()->toString();
         $episode = $data['episode_id'] ?? null;
-        [$version, $message] = DB::transaction(function () use ($request, $publication, $registration, $vod, $title, $data, $actor, $id, $episode, $publish): array {
+        [$version, $message] = DB::transaction(function () use ($request, $publication, $registration, $vod, $title, $data, $actor, $id, $episode, $publish, $embed): array {
             $record = $title === null ? null : $publication->lockTitle($id);
             if ($record !== null) {
                 abort_unless($record->revision === (int) $data['revision'], 409, 'A obra foi alterada. Abra o envio novamente.');
@@ -150,8 +157,9 @@ final class EditorialController
                 abort_unless($record?->type === 'series', 422);
                 $publication->episode($id, $episode);
             }
-            if ($record?->type === 'series' && isset($data['video_name']) && $episode === null) {
-                throw ValidationException::withMessages(['video_name' => 'Escolha o episódio que vai receber o vídeo.']);
+            if ($record?->type === 'series' && (isset($data['video_name']) || $embed !== null) && $episode === null) {
+                $field = $embed === null ? 'video_name' : 'embed_url';
+                throw ValidationException::withMessages([$field => 'Escolha o episódio que vai receber o vídeo.']);
             }
 
             $metadata = ['editorial_notes' => $data['editorial_notes'] ?? null, 'updated_at' => now()];
@@ -177,7 +185,12 @@ final class EditorialController
             }
 
             $coverId = isset($data['image']) ? $registration->register($id, $actor, 'art', 'art', $data['image']->getClientOriginalName(), $data['image']) : null;
-            $videoId = isset($data['video_name']) ? $registration->register($id, $actor, 'video', $vod->provider(), $data['video_name'], episode: $episode) : null;
+            $videoId = null;
+            if ($embed !== null) {
+                $videoId = $registration->register($id, $actor, 'video', EmbeddedVideo::PROVIDER, $embed['url'], episode: $episode);
+            } elseif (isset($data['video_name'])) {
+                $videoId = $registration->register($id, $actor, 'video', $vod->provider(), $data['video_name'], episode: $episode);
+            }
 
             $message = $publish
                 ? $publication->publishSaved($actor, (int) $request->session()->get('identity.version'), $id, $videoId, $episode)

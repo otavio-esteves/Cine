@@ -50,6 +50,8 @@ No card **Obras**, digite parte do título ou slug, inclusive sem acentos. A lis
 
 Escolha as categorias na ficha, anexe a capa em PNG, JPEG ou WebP de até 768 KiB e o vídeo em MP4 ou MKV. Clique em **Salvar e Publicar**. O PostgreSQL guarda a capa e seu SHA-256. A ficha acompanha o processamento da primeira faixa de vídeo e da primeira faixa de áudio, quando presente, para reprodução em HLS.
 
+Para usar um player externo, configure `CINE_EMBED_HOSTS` com os domínios HTTPS dos provedores, separados por vírgula, e recrie os contêineres da aplicação. Na ficha, abra **Link do player externo** e cole a URL do `src` do iframe. Em uma série, selecione o episódio. O provedor precisa permitir a incorporação pelo domínio do Cine. O player externo controla a qualidade, as legendas e o progresso. Retirar a publicação remove o acesso pelo catálogo do Cine.
+
 Com `compose.vod-large.yaml`, o VOD local aceita até 20 GiB por arquivo em partes de 8 MiB. Defina `CINE_VOD_UPLOAD_MAX_BYTES` para ajustar o limite em bytes. O provedor verifica o espaço livre para guardar o original e gerar a versão de reprodução antes de aceitar o envio.
 
 O provedor comunica que o vídeo está pronto assim que termina a versão principal. A qualidade leve é gerada depois, enquanto o provedor já pode receber o próximo arquivo. A geração das versões de vídeo segue uma por vez para respeitar os recursos do ambiente local. No perfil com armazenamento persistente, o provedor retoma as conversões interrompidas ao iniciar. Um original ausente resulta em falha. Partes ainda incompletas não entram em conversão.
