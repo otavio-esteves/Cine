@@ -10,6 +10,25 @@ import { chromium } from 'playwright';
 const title = '10000000-0000-4000-8000-000000000001';
 const version = '10000000-0000-4000-8000-000000000004';
 
+const playbackAdvances = () => {
+    const media = globalThis.document.querySelector('video');
+    return !media.paused && media.currentTime > 0.2;
+};
+
+async function waitForPlayback(page) {
+    const state = await page.waitForFunction(() => {
+        const media = globalThis.document.querySelector('video');
+        if (!media.paused && media.currentTime > 0.2) return 'playing';
+        const start = globalThis.document.querySelector('[data-start]');
+        if (!start.hidden && !start.disabled && start.textContent.trim() === 'Reproduzir') return 'manual';
+        return false;
+    });
+    if (await state.jsonValue() === 'manual') {
+        await page.locator('[data-start]').click();
+        await page.waitForFunction(playbackAdvances);
+    }
+}
+
 test('envia MP4 e MKV, reproduz HLS, carrega WebVTT e encerra entregas após retirada', { timeout: 90000 }, async () => {
     const browser = await chromium.launch();
     try {
@@ -32,7 +51,7 @@ test('envia MP4 e MKV, reproduz HLS, carrega WebVTT e encerra entregas após ret
         assert.equal(playlist.status(), 200);
         assert.match(await playlist.text(), /small\.m3u8/);
         const video = viewer.locator('video');
-        await viewer.waitForFunction(() => globalThis.document.querySelector('video').currentTime > 0.2);
+        await viewer.waitForFunction(playbackAdvances);
         assert.equal(await video.evaluate(element => element.controls), false);
         console.log(`Início até reprodução efetiva: ${Math.round(globalThis.performance.now() - start)} ms`);
         await viewer.getByRole('button', { name: 'Pausar', exact: true }).click();
@@ -189,7 +208,7 @@ test('envia MP4 e MKV, reproduz HLS, carrega WebVTT e encerra entregas após ret
         assert.equal(mkvAuthorization.status(), 200);
         const { url: mkvPlaylist } = await mkvAuthorization.json();
         assert.equal((await viewer.request.get(mkvPlaylist.replace('index.m3u8', 'source.mkv'))).status(), 404);
-        await viewer.waitForFunction(() => globalThis.document.querySelector('video').currentTime > 0.2);
+        await waitForPlayback(viewer);
 
         const csrf = await viewer.locator('meta[name="csrf-token"]').getAttribute('content');
         await viewer.getByRole('button', { name: 'Legendas' }).click();
@@ -249,10 +268,6 @@ test('abre o vídeo com som e pede um clique se o navegador bloquear a reproduç
         const page = await browser.newPage({ baseURL: env.CINE_CATALOG_AUDIT_URL, viewport: { width: 390, height: 800 } });
         const video = page.locator('video');
         const start = page.locator('[data-start]');
-        const playbackAdvances = () => {
-            const media = globalThis.document.querySelector('video');
-            return !media.paused && media.currentTime > 0.2;
-        };
         await page.goto('/title/relogio-de-papel');
         await page.locator('.episode-play').first().click();
         await page.waitForFunction(playbackAdvances);
@@ -376,13 +391,14 @@ test('renova a legenda após pausa longa e informa falha da faixa', { timeout: 3
         let authorizations = 0;
         page.on('request', request => { if (request.url().endsWith('/authorize')) authorizations++; });
         await page.goto('/watch/relogio-de-papel/episodes/10000000-0000-4000-8000-000000000003');
-        await page.waitForFunction(() => globalThis.document.querySelector('video').currentTime > 0.2);
+        await waitForPlayback(page);
+        const playbackAuthorizations = authorizations;
         await page.getByRole('button', { name: 'Pausar', exact: true }).click();
         const button = page.getByRole('button', { name: 'Legendas' });
         await page.clock.setFixedTime(new Date(Date.now() + 130000));
         await button.click();
         await page.waitForFunction(() => globalThis.document.querySelector('video').textTracks[0]?.cues?.length > 0);
-        assert.equal(authorizations, 2);
+        assert.equal(authorizations, playbackAuthorizations + 1);
         assert.equal(await page.locator('video').evaluate(video => video.paused), true);
         await button.click();
         await page.route('**/captions/**', route => route.fulfill({ status: 403, body: '' }));
