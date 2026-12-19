@@ -3,13 +3,13 @@
     $selection = $categoryOptions->whereIn('id', $selectedCategories)->pluck('name')->implode(', ');
     $placeholder = ($locked ?? false) ? 'Nenhuma categoria' : 'Selecionar categorias';
 @endphp
-<details class="filter-menu editorial-categories {{ $fieldClass }}" data-category-picker data-empty-label="{{ $placeholder }}">
+<details class="filter-menu editorial-picker {{ $fieldClass }}" data-category-picker data-empty-label="{{ $placeholder }}">
     <summary>
         <span class="filter-trigger-icon"><x-icon name="grid" /></span>
-        <span>Categorias<strong class="editorial-category-selection" data-category-summary title="{{ $selection }}">{{ $selection ?: $placeholder }}</strong></span>
+        <span>Categorias<strong class="editorial-picker-selection" data-category-summary title="{{ $selection }}">{{ $selection ?: $placeholder }}</strong></span>
         <x-icon name="down" />
     </summary>
-    <fieldset class="filter-options editorial-category-options" @disabled($locked ?? false)>
+    <fieldset class="filter-options editorial-picker-options" @disabled($locked ?? false)>
         <legend class="sr-only">Categorias</legend>
         <div class="filter-options-list">
             @foreach ($categoryOptions as $category)

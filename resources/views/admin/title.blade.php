@@ -7,10 +7,26 @@
 @endsection
 
 @section('content')
+    @php($published = isset($record->published_at) && !$record->withdrawn_at)
     <section class="editorial-panel editorial-ficha" id="ficha" aria-labelledby="ficha-titulo">
         <div class="editorial-section-heading">
-            <h1 id="ficha-titulo">Ficha da obra</h1>
+            <h1 id="ficha-titulo">{{ $record->name ?? 'Nova obra' }}</h1>
+            @isset($record)
+                <x-editorial-status :label="$published ? 'Publicada' : ($record->withdrawn_at ? 'Retirada' : 'Rascunho')"
+                    :tone="$published ? 'success' : ($record->withdrawn_at ? 'danger' : 'neutral')" />
+            @endisset
         </div>
+        @isset($record)
+            @php($base = url('/admin/titles/'.$record->id))
+            @can('editorial', 'publisher')
+                @if ($published)
+                    <form id="withdraw-title" method="post" action="{{ url($base.'/withdraw') }}" hidden>
+                        @csrf
+                        <input name="revision" type="hidden" value="{{ $record->revision }}">
+                    </form>
+                @endif
+            @endcan
+        @endisset
         @can('editorial', 'editor')
             @include('admin.upload-form', ['action' => isset($record) ? route('admin.upload.update', $record->id) : route('admin.upload.create')])
         @else
@@ -25,9 +41,19 @@
             </div>
         @endcan
         @isset($record)
-            @php($base = url('/admin/titles/'.$record->id))
-            @can('editorial', 'editor')
-                @can('editorial', 'publisher')
+            @if ($videoStatuses->isNotEmpty() || $publicationOptions)
+                <div class="editorial-ficha-footer">
+                    @foreach ($videoStatuses as $videoStatus)
+                        @include('admin.media-processing-status', ['version' => $videoStatus])
+                    @endforeach
+                    @isset($publicationOptions)
+                        @include('admin.publication')
+                    @endisset
+                </div>
+            @endif
+            @include('admin.title-controls')
+            @can('editorial', 'publisher')
+                @can('editorial', 'editor')
                     <dialog id="delete-title" class="editorial-delete" aria-labelledby="delete-heading" aria-describedby="delete-note">
                         <h2 id="delete-heading">Deletar “{{ $record->name }}”?</h2>
                         <p id="delete-note">A obra será apagada definitivamente do Cine, incluindo @if ($record->type === 'series')temporadas, episódios, @endif capas, legendas e agendamentos. Os arquivos de vídeo continuarão no provedor.</p>
@@ -41,17 +67,6 @@
                     </dialog>
                 @endcan
             @endcan
-            @if ($videoStatuses->isNotEmpty() || $publicationOptions)
-                <div class="editorial-ficha-footer">
-                    @foreach ($videoStatuses as $videoStatus)
-                        @include('admin.media-processing-status', ['version' => $videoStatus])
-                    @endforeach
-                    @isset($publicationOptions)
-                        @include('admin.publication')
-                    @endisset
-                </div>
-            @endif
-            @include('admin.title-controls')
         @endisset
     </section>
 @endsection

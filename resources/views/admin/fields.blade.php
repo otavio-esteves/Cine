@@ -3,7 +3,7 @@
     <label class="editorial-field-wide">Slug <input name="slug" required maxlength="120" pattern="[a-z0-9]+(-[a-z0-9]+)*" value="{{ old('slug', $record->slug ?? '') }}">
         <small>Identificador usado no endereço da obra.</small>
     </label>
-    <label>Tipo <select name="type"><option value="film">Filme</option><option value="series" @selected(old('type', $record->type ?? '') === 'series')>Série</option></select></label>
+    @include('admin.type-select')
     <label>Ano <input name="year" type="number" min="1880" max="2100" required value="{{ old('year', $record->year ?? '') }}"></label>
     <label>Duração em segundos <input name="duration_seconds" type="number" min="1" max="86400" value="{{ old('season_id') ? ($record->duration_seconds ?? '') : old('duration_seconds', $record->duration_seconds ?? '') }}"></label>
     <label>Classificação <select name="classification"><option value="">Sem classificação informada</option>

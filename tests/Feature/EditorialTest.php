@@ -300,6 +300,27 @@ it('altera o perfil, confirma a senha e invalida as outras sessões mantendo o s
     expect(DB::table('audit_events')->where('actor_id', $user->id)->whereIn('action', ['identity.email_updated', 'identity.password_updated', 'identity.sessions_revoked'])->count())->toBe(3);
 });
 
+it('confirma a alteração de acesso na mesma conta e página', function () {
+    $manager = editorialUser(['identity']);
+    $accounts = [];
+    for ($index = 1; $index <= 23; $index++) {
+        $accounts[] = ['name' => "Conta $index", 'email' => "a$index@cine.invalid", 'password' => $manager->password, 'roles' => '[]'];
+    }
+    DB::table('users')->insert($accounts);
+    $target = User::query()->create(['name' => 'Última conta', 'email' => 'z@cine.invalid', 'password' => $manager->password, 'roles' => []]);
+    $this->actingAs($manager)->withSession([
+        'identity.version' => 1, 'identity.mfa' => [$manager->id, 1], 'auth.password_confirmed_at' => now()->timestamp,
+    ]);
+
+    $page = route('identity.accounts', ['page' => 2]);
+    $form = route('identity.accounts.update', ['id' => $target->id, 'page' => 2]);
+    $this->from($page)->post($form, ['active' => 0, 'roles' => ['inválido']])
+        ->assertRedirect($page)->assertSessionHasErrors('roles.0', null, 'editorialAccount'.$target->id);
+    $this->post($form, ['active' => 0, 'roles' => ['editor']])->assertRedirect($page.'#conta-'.$target->id);
+    $this->get($page)->assertOk()->assertSeeInOrder(['Última conta', 'Suspensa', 'Acesso atualizado.']);
+    expect($target->fresh()->roles)->toBe(['editor']);
+});
+
 it('preserva o endereço atual se o SMTP estiver indisponível ou a confirmação expirar', function () {
     Mail::fake();
     $user = editorialUser([], false);
@@ -417,7 +438,7 @@ it('salva os dados, a capa e a versão de vídeo no formulário de upload', func
     ];
 
     $this->get('/admin')->assertOk()->assertSee('Nova obra')->assertDontSee('Anexar vídeo');
-    $this->get(route('admin.new-title'))->assertOk()->assertSee('Ficha da obra')->assertSee('Anexar capa')->assertSee('Anexar vídeo')
+    $this->get(route('admin.new-title'))->assertOk()->assertSee('Nova obra')->assertSee('Anexar capa')->assertSee('Anexar vídeo')
         ->assertSee('Sinopse')->assertSee('Observações')->assertSee('MP4 ou MKV')->assertDontSee('Duração em segundos');
     $this->post('/admin/upload', array_replace($form, ['image' => UploadedFile::fake()->createWithContent('grande.png', $cover)->size(769)]), ['Accept' => 'application/json'])
         ->assertUnprocessable()->assertJsonValidationErrors('image');
@@ -438,6 +459,19 @@ it('salva os dados, a capa e a versão de vídeo no formulário de upload', func
     $this->get($response->json('destination'))->assertOk()->assertSee($synopsis)->assertSee($notes)->assertSee('Verificando envio')->assertDontSee($notes, false)
         ->assertDontSee('Versões de mídia')->assertDontSee('Registrar versão manualmente');
     $this->get('/admin/titles/'.$title->id.'/review')->assertNotFound();
+});
+
+it('cria uma série como rascunho e só aceita vídeo quando há um episódio', function () {
+    $actor = editorialUser(['editor', 'publisher']);
+    $this->actingAs($actor)->withSession(['identity.version' => 1, 'identity.mfa' => [$actor->id, 1]]);
+    $metadata = ['name' => 'Nova série', 'slug' => 'nova-serie', 'type' => 'series', 'publish' => '0'];
+    $this->postJson(route('admin.upload.create'), $metadata + ['video_name' => 'teste.mp4'])
+        ->assertUnprocessable()->assertJsonValidationErrors('video_name');
+    $this->postJson(route('admin.upload.create'), $metadata)->assertOk()->assertJsonPath('message', 'Ficha salva.');
+    $title = DB::table('titles')->where('slug', 'nova-serie')->first();
+    expect($title->type)->toBe('series')->and($title->published_at)->toBeNull();
+    $this->assertDatabaseMissing('pending_publications', ['title_id' => $title->id]);
+    $this->get(route('admin.title', $title->id))->assertOk()->assertSeeInOrder(['Nova série', 'Rascunho', 'Temporadas e episódios']);
 });
 
 it('edita e apaga a sinopse pela ficha e a preserva em formulários sem o campo', function () {
@@ -479,7 +513,7 @@ it('agenda a publicação no mesmo envio e consulta o progresso até o vídeo fi
         ->assertJsonPath('message', 'Publicação agendada para quando o vídeo estiver pronto.');
     $version = DB::table('media_versions')->where('source_ref', $form['video_name'])->value('id');
     $this->postJson($save->json('ticketUrl'))->assertOk();
-    $this->get($save->json('destination'))->assertOk()->assertSee('Salvar e Publicar')->assertSee('data-media-meter', false);
+    $this->get($save->json('destination'))->assertOk()->assertSee('Salvar e publicar')->assertSee('data-media-meter', false);
     $progress = route('admin.video.progress', ['title' => $title, 'version' => $version]);
     Http::fake(['vod:8099/*' => Http::sequence()
         ->push(['state' => 'waiting'])
@@ -605,7 +639,7 @@ it('entrega somente a arte armazenada e selecionada até a retirada da obra', fu
         ], ['Accept' => 'application/json'])->assertOk();
     $version = DB::table('media_versions')->where('source_ref', 'capa-nova.png')->value('id');
     $url = route('catalog.art', $version);
-    $this->get($upload->json('destination'))->assertOk()->assertSee('Salvar e Publicar')
+    $this->get($upload->json('destination'))->assertOk()->assertSee('Salvar e publicar')
         ->assertDontSee('Arquivos e direitos')->assertDontSee('Atualizar publicação');
     $upload->assertJsonPath('message', 'Publicação atualizada com a nova capa.');
     $this->post("/admin/titles/$title/media/$version/approve")->assertNotFound();
@@ -809,7 +843,8 @@ it('confirma a exclusão da série e remove apenas os vínculos dela inclusive a
     $this->actingAs($actor)->withSession(['identity.version' => 1, 'identity.mfa' => [$actor->id, 1]]);
     $id = AuditCatalogSeeder::SERIES;
     $url = route('admin.title.destroy', $id);
-    $this->get(route('admin.title', $id))->assertOk()->assertSeeInOrder(['Deletar obra', 'Remover publicação', 'Salvar e Publicar']);
+    $this->get(route('admin.title', $id))->assertOk()
+        ->assertSeeInOrder(['Deletar obra', 'Remover publicação', 'Salvar e publicar']);
     $this->deleteJson($url, ['revision' => 1])->assertJsonValidationErrors('confirm');
     $save = $this->postJson(route('admin.upload.update', $id), [
         'name' => 'Relógio de Papel', 'slug' => 'relogio-de-papel', 'episode_id' => AuditCatalogSeeder::EPISODE,

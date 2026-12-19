@@ -71,16 +71,17 @@ test('envia MP4 e MKV, reproduz HLS, carrega WebVTT e encerra entregas após ret
         assert.ok((await mobileEditorialLink.boundingBox()).x < (await mobileAccountLink.boundingBox()).x);
         await mobileEditorialLink.click();
         await operator.waitForURL('**/admin');
-        const list = operator.getByRole('region', { name: 'Obras' });
+        const list = operator.getByRole('region', { name: 'Painel editorial' });
         const create = list.getByRole('link', { name: 'Nova obra' });
         const search = list.getByRole('searchbox', { name: 'Pesquisar obras' });
         const submit = list.getByRole('button', { name: 'Buscar' });
-        const headerItems = [list.getByRole('heading', { name: 'Obras' }), search, submit, create];
+        const headerItems = [list.getByRole('heading', { name: 'Painel editorial' }), search, submit, create];
         const centers = await Promise.all(headerItems.map(async item => {
             const box = await item.boundingBox();
             return box.y + box.height / 2;
         }));
-        assert.ok(Math.max(...centers) - Math.min(...centers) < 2);
+        assert.ok(centers[0] < centers[1]);
+        assert.ok(Math.max(...centers.slice(1)) - Math.min(...centers.slice(1)) < 2);
         let requests = 0;
         operator.on('request', request => {
             if (request.resourceType() === 'fetch' && new URL(request.url()).pathname === '/admin') requests++;
@@ -98,7 +99,7 @@ test('envia MP4 e MKV, reproduz HLS, carrega WebVTT e encerra entregas após ret
         await search.fill('orquideas');
         await submit.click();
         await list.getByText('1 resultado', { exact: true }).waitFor();
-        assert.equal(await list.getByRole('row').count(), 2);
+        assert.equal(await list.getByRole('row').count(), 1);
         assert.ok(await operator.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth));
         const titleUrl = `**/admin/titles/${title}`;
         const work = operator.getByRole('row').filter({ hasText: 'Estação das Orquídeas' });
@@ -121,14 +122,16 @@ test('envia MP4 e MKV, reproduz HLS, carrega WebVTT e encerra entregas após ret
         assert.equal(await category.isChecked(), true);
         await picker.locator('summary').click();
         assert.equal(await category.isVisible(), false);
-        const publish = upload.getByRole('button', { name: 'Salvar e Publicar', exact: true });
+        await operator.getByRole('heading', { name: 'Estação das Orquídeas' }).waitFor();
+        const publish = upload.getByRole('button', { name: 'Salvar e publicar', exact: true });
         const actions = upload.locator('.editorial-publish-actions button');
         const boxes = await actions.evaluateAll(buttons => buttons.map(button => {
             const { x, y } = button.getBoundingClientRect();
             return { label: button.textContent.trim(), x, y };
         }));
-        assert.deepEqual(boxes.map(box => box.label), ['Deletar obra', 'Remover publicação', 'Salvar e Publicar']);
+        assert.deepEqual(boxes.map(box => box.label), ['Deletar obra', 'Remover publicação', 'Salvar e publicar']);
         assert.ok(boxes.every((box, index) => box.y === boxes[0].y && (!index || box.x > boxes[index - 1].x)));
+        assert.equal(await publish.evaluate(button => button.value), '1');
         const cover = upload.locator('[name="image"]');
         await cover.setInputFiles({ name: 'capa-grande.png', mimeType: 'image/png', buffer: Buffer.alloc(1024 ** 2 + 1) });
         await publish.click();
@@ -216,8 +219,13 @@ test('envia MP4 e MKV, reproduz HLS, carrega WebVTT e encerra entregas após ret
         await list.getByRole('link', { name: 'Nova obra' }).click();
         await upload.getByLabel('Título', { exact: true }).fill('Rascunho temporário');
         await upload.getByLabel('Slug', { exact: true }).fill('rascunho-temporario');
-        await publish.click();
-        await operator.getByText('Ficha salva. Anexe uma capa para publicar.', { exact: true }).waitFor();
+        const typePicker = upload.locator('[data-type-picker]');
+        await typePicker.locator('summary').click();
+        await typePicker.locator('.filter-choice').filter({ hasText: 'Série' }).click();
+        assert.equal(await upload.locator('[data-video-file]').isVisible(), false);
+        await upload.getByRole('button', { name: 'Salvar rascunho', exact: true }).click();
+        await toast.getByText('Ficha salva.', { exact: true }).waitFor();
+        await operator.getByText('Temporadas e episódios', { exact: true }).waitFor();
         const remove = operator.getByRole('button', { name: 'Deletar obra', exact: true });
         await remove.waitFor();
         const draftUrl = operator.url();

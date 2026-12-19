@@ -223,6 +223,24 @@ function initSearch() {
 
 document.querySelector('[data-account-feedback]')?.focus();
 
+const invite = document.querySelector('[data-invite-link]');
+if (invite) {
+    const link = invite.querySelector('input');
+    const copy = invite.querySelector('button');
+    const status = invite.querySelector('[role=status]');
+    copy.hidden = false;
+    copy.addEventListener('click', async () => {
+        try {
+            await globalThis.navigator.clipboard.writeText(link.value);
+            status.textContent = 'Link copiado.';
+        } catch {
+            link.focus();
+            link.select();
+            status.textContent = 'O navegador não permitiu a cópia automática. Copie o link selecionado.';
+        }
+    });
+}
+
 const toast = document.querySelector('[data-editorial-toast]');
 if (toast) {
     let timer;
@@ -454,15 +472,28 @@ for (const picker of categoryPickers) {
         selection.title = names;
         if (help) help.textContent = 'Selecione até oito categorias.';
     });
-    picker.addEventListener('keydown', event => {
-        if (event.key !== 'Escape' || !picker.open) return;
+}
+
+const editorialPickers = document.querySelectorAll('[data-category-picker], [data-type-picker]');
+for (const picker of editorialPickers) {
+    const close = () => {
         picker.open = false;
         picker.querySelector('summary').focus();
+    };
+    picker.addEventListener('keydown', event => {
+        if (!picker.open) return;
+        if (event.key === 'Escape' || (event.key === 'Enter' && event.target.matches('input[type=radio]'))) {
+            event.preventDefault();
+            close();
+        }
+    });
+    picker.addEventListener('click', event => {
+        if (event.detail > 0 && event.target.matches('input[type=radio]')) close();
     });
 }
-if (categoryPickers.length > 0) {
+if (editorialPickers.length > 0) {
     document.addEventListener('click', event => {
-        for (const picker of categoryPickers) {
+        for (const picker of editorialPickers) {
             if (picker.open && !picker.contains(event.target)) picker.open = false;
         }
     });
@@ -475,14 +506,35 @@ for (const form of document.querySelectorAll('[data-editorial-upload]')) {
     const button = form.querySelector('[data-save-title]');
     const savedWork = form.querySelector('[data-saved-work]');
     const cover = form.querySelector('[name=image]');
-    const fields = [...form.querySelectorAll('input, textarea, select')].filter(field => !field.disabled && field.type !== 'hidden');
+    const fields = [...form.querySelectorAll('input:not([type=hidden]), textarea, select')];
+    const type = form.elements.namedItem('type');
+    if (type) {
+        const filmElements = form.querySelectorAll('[data-film-only]');
+        const filmControls = form.querySelectorAll('[data-film-only] input:enabled');
+        const seriesNote = form.querySelector('[data-series-note]');
+        const updateMedia = () => {
+            const series = type.value === 'series';
+            for (const element of filmElements) element.hidden = series;
+            for (const control of filmControls) control.disabled = series;
+            seriesNote.hidden = !series;
+            if (button.hasAttribute('data-publish-film')) {
+                button.value = series ? '0' : '1';
+                button.querySelector('span').textContent = series ? 'Salvar rascunho' : 'Salvar e publicar';
+            }
+        };
+        form.addEventListener('change', event => {
+            if (event.target.name === 'type') updateMedia();
+        });
+        updateMedia();
+    }
     let transfer = { offset: 0 };
     let saved;
+    let busy = false;
 
     form.addEventListener('submit', async event => {
         event.preventDefault();
-        if (button.disabled) return;
-        const file = input.files[0];
+        if (busy || button.disabled) return;
+        const file = !input.disabled || saved ? input.files[0] : null;
         if (cover.files[0]?.size > Number(cover.dataset.maxBytes)) {
             status.textContent = 'Envie uma capa de até 768 KiB.';
             return;
@@ -493,10 +545,11 @@ for (const form of document.querySelectorAll('[data-editorial-upload]')) {
             return;
         }
         const csrf = form.querySelector('[name=_token]').value;
-        const body = new globalThis.FormData(form);
+        const body = new globalThis.FormData(form, button);
         if (file) body.set('video_name', file.name);
-        for (const action of actions) action.disabled = true;
-        for (const field of fields) field.disabled = true;
+        const enabled = [...actions, ...fields].filter(control => !control.disabled);
+        busy = true;
+        for (const control of enabled) control.disabled = true;
         status.textContent = 'Salvando obra…';
         try {
             saved ??= await uploadRequest(form.action, csrf, body);
@@ -504,8 +557,9 @@ for (const form of document.querySelectorAll('[data-editorial-upload]')) {
             if (file) status.textContent = 'Vídeo recebido para processamento.';
             location.assign(saved.destination);
         } catch (error) {
-            button.disabled = false;
+            busy = false;
             if (saved) {
+                button.disabled = false;
                 if (error.cause === 409) transfer = { offset: 0 };
                 status.textContent = error.cause === 409
                     ? 'O envio foi interrompido. Clique em Continuar envio para reiniciar.' : error.message;
@@ -513,8 +567,7 @@ for (const form of document.querySelectorAll('[data-editorial-upload]')) {
                 savedWork.href = saved.destination;
                 savedWork.hidden = false;
             } else {
-                for (const action of actions) action.disabled = false;
-                for (const field of fields) field.disabled = false;
+                for (const control of enabled) control.disabled = false;
                 status.textContent = error.message;
             }
         }

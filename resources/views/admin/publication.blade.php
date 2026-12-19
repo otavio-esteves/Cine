@@ -1,5 +1,4 @@
 @php
-    $published = $record->published_at && !$record->withdrawn_at;
     $cover = $publicationOptions['cover'];
     $video = $publicationOptions['video'];
     $pending = $publicationOptions['pending'];
@@ -11,16 +10,10 @@
     @if ($record->type === 'film' && $video && $video->id !== $record->active_video_id)
         <p class="editorial-publish-pending">Vídeo pronto: {{ $video->source_ref }}</p>
     @endif
-    @if ($published)
-        <form method="post" id="withdraw-title" action="{{ url($base.'/withdraw') }}" hidden>
-            @csrf
-            <input name="revision" type="hidden" value="{{ $record->revision }}">
-        </form>
-    @endif
     @cannot('editorial', 'editor')
         <div class="editorial-publish-actions">
             @if ($published)
-                <button type="submit" class="btn" form="withdraw-title">Remover publicação</button>
+                <button class="btn" type="submit" form="withdraw-title">Remover publicação</button>
             @endif
             <form method="post" action="{{ url($base.'/publish') }}">
                 @csrf

@@ -125,12 +125,14 @@ final class EditorialController
         $data = $request->validate([
             'name' => 'required|string|max:255', 'slug' => $this->slugRules($title),
             'revision' => $title === null ? 'prohibited' : 'required|integer|min:1',
+            'type' => $title === null ? 'sometimes|required|in:film,series' : 'exclude',
             'synopsis' => self::SYNOPSIS_RULES,
             'editorial_notes' => 'nullable|string|max:2048', 'image' => 'nullable|'.MediaRegistration::COVER_RULES,
             'video_name' => ['nullable', 'string', 'max:255', 'regex:/\.(mp4|mkv)$/iD'], 'episode_id' => 'nullable|uuid',
             'embed_url' => 'nullable|string|max:2048|prohibits:video_name',
             'publish' => 'sometimes|boolean',
         ], self::TITLE_MESSAGES + [
+            'type.in' => 'Escolha Filme ou Série.',
             'video_name.regex' => 'Escolha um vídeo no formato MP4 ou MKV.',
             'image.uploaded' => 'Envie uma capa de até 768 KiB.',
             'image.max' => 'Envie uma capa de até 768 KiB.',
@@ -153,11 +155,12 @@ final class EditorialController
             if ($record !== null) {
                 abort_unless($record->revision === (int) $data['revision'], 409, 'A obra foi alterada. Abra o envio novamente.');
             }
+            $type = $record->type ?? $data['type'] ?? 'film';
             if ($episode !== null) {
                 abort_unless($record?->type === 'series', 422);
                 $publication->episode($id, $episode);
             }
-            if ($record?->type === 'series' && (isset($data['video_name']) || $embed !== null) && $episode === null) {
+            if ($type === 'series' && (isset($data['video_name']) || $embed !== null) && $episode === null) {
                 $field = $embed === null ? 'video_name' : 'embed_url';
                 throw ValidationException::withMessages([$field => 'Escolha o episódio que vai receber o vídeo.']);
             }
@@ -171,7 +174,7 @@ final class EditorialController
                 $metadata += ['name' => $data['name'], 'slug' => $data['slug'], 'search_name' => Catalog::normalize($data['name'])];
             }
             if ($record === null) {
-                DB::table('titles')->insert($metadata + ['id' => $id, 'type' => 'film', 'created_at' => now()]);
+                DB::table('titles')->insert($metadata + ['id' => $id, 'type' => $type, 'created_at' => now()]);
                 Audit::record($actor, 'title.created', $id);
             } else {
                 DB::table('titles')->where('id', $id)->update($metadata + ['revision' => $record->revision + 1]);

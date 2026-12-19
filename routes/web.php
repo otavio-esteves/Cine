@@ -74,7 +74,7 @@ Route::prefix('admin')->middleware(['auth', ActiveAccount::class])->group(functi
         Route::get('/', [EditorialController::class, 'index'])->name('admin.index');
         Route::get('/accounts', [IdentityController::class, 'accounts'])->name('identity.accounts')->middleware('password.confirm');
         Route::post('/accounts', [IdentityController::class, 'invite'])->middleware('password.confirm');
-        Route::post('/accounts/{id}', [IdentityController::class, 'update'])->whereNumber('id')->middleware('password.confirm');
+        Route::post('/accounts/{id}', [IdentityController::class, 'update'])->whereNumber('id')->middleware('password.confirm')->name('identity.accounts.update');
         Route::post('/titles', [EditorialController::class, 'create']);
         Route::get('/titles/new', [EditorialController::class, 'show'])->name('admin.new-title');
         Route::post('/upload', [EditorialController::class, 'saveUpload'])->name('admin.upload.create');

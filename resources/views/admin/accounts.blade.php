@@ -2,24 +2,20 @@
 
 @section('title', 'Contas editoriais')
 
-@section('editorial-heading')
-    <header class="editorial-feature">
-        <div class="editorial-feature-copy">
-            <h1>Contas editoriais</h1>
-            <p>Convide pessoas e defina as permissões de acesso ao painel.</p>
-        </div>
-        <a class="btn primary" href="#convite"><x-icon name="plus" /> Novo convite</a>
-    </header>
-@endsection
-
 @section('content')
-    @php($roleLabels = ['editor' => 'Editor', 'publisher' => 'Publicador', 'identity' => 'Gestão de contas'])
+    @php
+        $roleLabels = ['editor' => 'Editor', 'publisher' => 'Publicador', 'identity' => 'Gestão de contas'];
+    @endphp
     @if (session('invite'))
-        <div class="account-feedback" role="status" tabindex="-1" data-account-feedback>
+        <div class="account-feedback editorial-invite-link" role="group" aria-labelledby="editorial-invite-message" tabindex="-1" data-account-feedback data-invite-link>
             <x-icon name="check" />
             <div>
-                <p>Convite individual válido por 24 horas. Entregue somente ao destinatário.</p>
-                <code>{{ session('invite') }}</code>
+                <p id="editorial-invite-message">Convite individual válido por 24 horas. Entregue somente ao destinatário.</p>
+                <div class="editorial-invite-actions">
+                    <input type="url" value="{{ session('invite') }}" aria-label="Link do convite" readonly>
+                    <button class="btn editorial-compact" type="button" hidden>Copiar link</button>
+                </div>
+                <p class="editorial-copy-status" role="status"></p>
             </div>
         </div>
     @endif
@@ -29,12 +25,19 @@
             <div class="editorial-section-heading">
                 <div class="editorial-section-title">
                     <span class="editorial-icon"><x-icon name="users" /></span>
-                    <h2 id="contas-titulo">Contas cadastradas</h2>
+                    <h1 id="contas-titulo">Contas editoriais</h1>
                 </div>
+                <a class="btn primary" href="#convite"><x-icon name="plus" /> Novo convite</a>
             </div>
             <div class="editorial-panel-body editorial-stack">
                 @foreach ($users as $account)
-                    <details class="editorial-disclosure editorial-account">
+                    @php
+                        $accountErrors = $errors->getBag('editorialAccount'.$account->id);
+                        $updated = session('editorial_account_updated') === $account->id;
+                        $active = $accountErrors->any() ? (bool) old('active', $account->active) : $account->active;
+                        $roles = $accountErrors->any() ? (array) old('roles', []) : $account->roles;
+                    @endphp
+                    <details class="editorial-disclosure editorial-account" id="conta-{{ $account->id }}" @if ($updated || $accountErrors->any()) open @endif>
                         <summary>
                             <x-account-avatar :user="$account" />
                             <span class="editorial-work-name"><strong>{{ $account->name }}</strong><span>{{ $account->email }}</span></span>
@@ -42,12 +45,16 @@
                             <x-icon name="down" class="editorial-disclosure-arrow" />
                         </summary>
                         @if ($account->id !== auth()->id())
-                            <form class="editorial-form" method="post" action="{{ url('/admin/accounts/'.$account->id) }}">
+                            <form class="editorial-form" method="post" action="{{ route('identity.accounts.update', ['id' => $account->id, 'page' => $users->currentPage() > 1 ? $users->currentPage() : null]) }}">
                                 @csrf
-                                <label>Estado <select name="active"><option value="1" @selected($account->active)>Ativa</option><option value="0" @selected(!$account->active)>Suspensa</option></select></label>
+                                @if ($updated)
+                                    <x-account-feedback message="Acesso atualizado." />
+                                @endif
+                                @include('admin.errors', ['errors' => $accountErrors])
+                                <label>Estado <select name="active"><option value="1" @selected($active)>Ativa</option><option value="0" @selected(!$active)>Suspensa</option></select></label>
                                 <fieldset class="editorial-roles"><legend>Papéis</legend>
                                     @foreach (\App\Models\User::ROLES as $role)
-                                        <label><input type="checkbox" name="roles[]" value="{{ $role }}" @checked(in_array($role, $account->roles, true))> {{ $roleLabels[$role] }}</label>
+                                        <label><input type="checkbox" name="roles[]" value="{{ $role }}" @checked(in_array($role, $roles, true))> {{ $roleLabels[$role] }}</label>
                                     @endforeach
                                 </fieldset>
                                 <button class="btn primary">Atualizar acesso</button>

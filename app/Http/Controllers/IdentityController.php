@@ -72,7 +72,9 @@ final class IdentityController
     public function update(Request $request, string $id): RedirectResponse
     {
         Gate::authorize('editorial', 'identity');
-        $data = $request->validate(['active' => 'required|boolean', 'roles' => 'array|max:5', 'roles.*' => ['distinct', Rule::in(User::ROLES)]]);
+        $data = $request->validateWithBag('editorialAccount'.$id, [
+            'active' => 'required|boolean', 'roles' => 'array|max:5', 'roles.*' => ['distinct', Rule::in(User::ROLES)],
+        ]);
         $actor = (int) $request->user()?->getAuthIdentifier();
         abort_if((string) $actor === $id, 422, 'Use outra conta de identidade para alterar esta conta.');
         DB::transaction(function () use ($id, $data, $actor): void {
@@ -83,6 +85,9 @@ final class IdentityController
             Audit::record($actor, 'identity.permissions_updated', $id, ['active' => (int) $user->active]);
         });
 
-        return to_route('identity.accounts');
+        $page = $request->integer('page', 1);
+
+        return redirect()->to(route('identity.accounts', $page > 1 ? ['page' => $page] : []).'#conta-'.$id)
+            ->with('editorial_account_updated', (int) $id);
     }
 }

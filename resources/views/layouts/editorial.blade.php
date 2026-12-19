@@ -35,11 +35,6 @@
                     <x-icon name="users" /> Contas
                 </a>
             @endcan
-            <a href="{{ route('identity.security') }}"><x-icon name="settings" /> Segurança</a>
-            <form method="post" action="{{ route('logout') }}">
-                @csrf
-                <button type="submit"><x-icon name="logout" /> Sair</button>
-            </form>
         </nav>
 
         <main id="principal" class="editorial-main" tabindex="-1">

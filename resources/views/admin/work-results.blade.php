@@ -1,9 +1,6 @@
 <div id="work-results" data-total="{{ $titles->total() }}" data-summary="{{ $summary }}">
     @if ($titles->isNotEmpty())
         <table class="editorial-works-table">
-            <thead>
-                <tr><th scope="col">Título</th><th scope="col">Publicação</th></tr>
-            </thead>
             <tbody>
                 @foreach ($titles as $item)
                     <tr>
@@ -34,13 +31,13 @@
     @elseif ($term !== '')
         <div class="editorial-empty">
             <span class="editorial-icon"><x-icon name="search" /></span>
-            <h3>Nenhuma obra encontrada</h3>
+            <h2>Nenhuma obra encontrada</h2>
             <a class="editorial-back" href="{{ route('admin.index') }}">Ver todas as obras</a>
         </div>
     @else
         <div class="editorial-empty">
             <span class="editorial-icon"><x-icon name="film" /></span>
-            <h3>Nenhuma obra cadastrada</h3>
+            <h2>Nenhuma obra cadastrada</h2>
             @can('editorial', 'editor') <p>Crie um rascunho para cadastrar a primeira obra.</p> @endcan
         </div>
     @endif
