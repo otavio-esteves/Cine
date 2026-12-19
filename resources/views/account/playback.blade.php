@@ -27,7 +27,7 @@
 
     <section class="account-card" aria-labelledby="account-local-data">
         <h2 id="account-local-data">Lista e dados locais</h2>
-        <p>Na sua lista, você pode importar, exportar ou limpar os favoritos e o progresso deste navegador.</p>
+        <p>Na sua lista, você pode importar, exportar ou limpar os favoritos, o progresso e as preferências de reprodução deste navegador.</p>
         <a class="account-card-link" href="{{ route('catalog.library') }}">Abrir minha lista <x-icon name="right" /></a>
     </section>
 @endsection

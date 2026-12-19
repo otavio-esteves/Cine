@@ -288,8 +288,13 @@ it('altera o perfil, confirma a senha e invalida as outras sessões mantendo o s
         ->assertRedirect('/admin/security')->assertSessionHas('identity.version', 3);
     expect(Hash::check($password, $user->fresh()->password))->toBeTrue();
     $this->get('/admin/security')->assertOk()->assertSee('Senha alterada. As outras sessões foram encerradas.');
-    $this->post('/conta/sessoes', ['current_password' => $password])->assertRedirect('/admin/security')->assertSessionHas('identity.version', 4);
-    $this->get('/admin/security')->assertOk()->assertSee('As outras sessões foram encerradas.');
+    $this->get('/conta')->assertOk()->assertSee(route('account.sessions'));
+    $this->post('/conta/sessoes', ['current_password' => 'incorreta'])
+        ->assertRedirect('/conta/sessoes')->assertSessionHasErrors('current_password');
+    $this->get('/conta/sessoes')->assertOk()->assertSee('aria-describedby="account-session-password-error"', false)
+        ->assertSee('A senha atual está incorreta.');
+    $this->post('/conta/sessoes', ['current_password' => $password])->assertRedirect('/conta/sessoes')->assertSessionHas('identity.version', 4);
+    $this->get('/conta/sessoes')->assertOk()->assertSee('As outras sessões foram encerradas.');
     $this->get('/admin')->assertOk();
     $this->withSession(['identity.version' => 3, 'identity.mfa' => [$user->id, 3]])->get('/conta')->assertRedirect('/login');
     expect(DB::table('audit_events')->where('actor_id', $user->id)->whereIn('action', ['identity.email_updated', 'identity.password_updated', 'identity.sessions_revoked'])->count())->toBe(3);

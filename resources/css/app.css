@@ -42,6 +42,18 @@ select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent);
 .library-options { margin-block: 26px 0; color: var(--muted); }
 .library-options summary, .license-page summary { cursor: pointer; width: fit-content; }
 .library-options > button, .license-page details { margin-block: 12px; }
+.library-clear-dialog {
+  width: min(420px, calc(100% - 32px));
+  padding: clamp(18px, 4vw, 28px);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--panel);
+  color: var(--text);
+}
+.library-clear-dialog::backdrop { background: #000a; }
+.library-clear-dialog h2 { margin: 0; font-size: 20px; }
+.library-clear-dialog p { margin: 10px 0 20px; color: var(--muted); }
+.library-clear-dialog .actions { justify-content: flex-end; }
 .license-page pre { padding: 16px; border-radius: 10px; background: var(--panel); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .watch-shell { padding: 0; }

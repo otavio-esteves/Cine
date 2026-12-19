@@ -32,7 +32,7 @@
             <span class="account-card-icon"><x-icon name="settings" /></span>
             <h2 id="account-security-title">Segurança da conta</h2>
             @if ($user->hasConfirmedSecondFactor())
-                <p>Verificação em duas etapas ativa. Gerencie seus métodos de acesso e sessões.</p>
+                <p>Verificação em duas etapas ativa. Gerencie seus métodos de acesso.</p>
                 <a class="account-card-link" href="{{ route('identity.security') }}">Gerenciar segurança <x-icon name="right" /></a>
             @else
                 <p>Proteja a conta com uma etapa adicional de verificação.</p>

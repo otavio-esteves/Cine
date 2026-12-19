@@ -75,6 +75,7 @@ export function initLibrary(document) {
     const items = library.querySelector('[data-library-items]');
     const status = library.querySelector('[data-library-status]');
     const clear = library.querySelector('[data-library-clear]');
+    const clearDialog = library.querySelector('[data-library-clear-dialog]');
     const transfer = library.querySelector('[data-library-transfer]');
     const render = () => {
         const saved = favorites();
@@ -89,9 +90,15 @@ export function initLibrary(document) {
         updateFavorites();
     };
     clear.addEventListener('click', () => {
+        clearDialog.returnValue = '';
+        clearDialog.showModal();
+    });
+    clearDialog.addEventListener('close', () => {
+        if (clearDialog.returnValue !== 'clear') return;
         try {
             for (const key of ['list', 'viewing', ...Object.keys(playbackDefaults)]) storage().removeItem('cine.' + key);
             render();
+            status.textContent = 'Dados deste navegador apagados. Sua lista está vazia.';
             status.focus();
         } catch {
             status.textContent = 'O navegador bloqueou a limpeza dos dados.';

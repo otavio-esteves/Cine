@@ -27,6 +27,9 @@
             <a href="{{ route('identity.security') }}" @if (request()->routeIs('identity.security')) aria-current="page" @endif>
                 <x-icon name="settings" /> Segurança
             </a>
+            <a href="{{ route('account.sessions') }}" @if (request()->routeIs('account.sessions')) aria-current="page" @endif>
+                <x-icon name="lock" /> Sessões
+            </a>
             @if ($user->hasConfirmedSecondFactor() && $user->roles !== [])
                 <a href="{{ route('admin.index') }}"><x-icon name="film" /> Painel editorial</a>
             @endif

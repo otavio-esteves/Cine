@@ -26,8 +26,17 @@ test('busca, ficha, foco, links antigos e lista local no Laravel', { skip: !env.
         await page.getByRole('link', { name: 'Estação das Orquídeas' }).waitFor();
         assert.equal(await page.locator('[data-library-items] > li').count(), 1);
         assert.ok(await page.evaluate(id => JSON.parse(globalThis.localStorage.getItem('cine.list')).includes(id), unavailable));
-        await page.getByRole('button', { name: 'Limpar dados deste dispositivo' }).click();
-        await page.getByText('Sua lista está vazia.').waitFor();
+        await page.evaluate(() => globalThis.localStorage.setItem('cine.captions', 'true'));
+        const clear = page.getByRole('button', { name: 'Limpar dados deste dispositivo' });
+        const confirmation = page.getByRole('dialog', { name: 'Limpar dados deste navegador?' });
+        await clear.click();
+        await confirmation.getByRole('button', { name: 'Cancelar' }).click();
+        assert.equal(await page.locator('[data-library-items] > li').count(), 1);
+        assert.equal(await page.evaluate(() => globalThis.localStorage.getItem('cine.captions')), 'true');
+        await clear.click();
+        await confirmation.getByRole('button', { name: 'Limpar dados', exact: true }).click();
+        await page.getByText('Dados deste navegador apagados. Sua lista está vazia.').waitFor();
+        assert.equal(await page.evaluate(() => globalThis.localStorage.getItem('cine.captions')), null);
         const legacy = 'a'.repeat(120);
         await page.getByText('Importar ou exportar dados').click();
         await page.getByLabel('Arquivo de dados do Cine').setInputFiles({

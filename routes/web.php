@@ -34,6 +34,7 @@ Route::prefix('conta')->name('account.')->middleware(['auth', ActiveAccount::cla
     Route::get('/', [AccountController::class, 'profile'])->name('profile');
     Route::get('/perfil', [AccountController::class, 'details'])->name('details');
     Route::get('/reproducao', [AccountController::class, 'playback'])->name('playback');
+    Route::get('/sessoes', [AccountController::class, 'sessions'])->name('sessions');
     Route::post('/nome', [AccountController::class, 'updateName'])->name('name.update');
     Route::post('/avatar', [AccountController::class, 'updateAvatar'])->name('avatar.update');
     Route::middleware('throttle:identity-settings')->group(function (): void {

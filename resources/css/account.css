@@ -130,6 +130,8 @@
 .account-card-link .ico { width: 15px; height: 15px; }
 .account-security .editor-form { width: min(100%, 24rem); margin-block: 0; }
 .account-security .editor-form input { width: 100%; }
+.account-security .editor-form input[aria-invalid=true] { border-color: #ffb4b7; }
+.account-card .account-field-error { margin: 0; color: #ffb4b7; }
 .account-card .account-secret, .account-codes code { padding: 6px 10px; border-radius: 7px; background: var(--panel-hover); color: var(--text); }
 .account-codes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 152px), 1fr)); gap: 8px; width: min(100%, 36rem); margin: 0 0 20px; padding: 0; list-style: none; }
 .account-codes code { display: block; }
@@ -196,7 +198,7 @@
 
 @media (max-width: 560px) {
   .account-sidebar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .account-sidebar form:nth-child(5) { grid-column: 1 / -1; }
+  .account-sidebar form:nth-child(odd) { grid-column: 1 / -1; }
   .account-sidebar :is(a, button) { gap: 8px; padding-inline: 8px; }
 }
 

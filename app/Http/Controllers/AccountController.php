@@ -36,6 +36,11 @@ final class AccountController
         return view('account.playback', ['user' => $request->user()]);
     }
 
+    public function sessions(Request $request): View
+    {
+        return view('account.sessions', ['user' => $request->user()]);
+    }
+
     public function updateName(Request $request): RedirectResponse
     {
         $data = $request->validate(['name' => 'required|string|max:255']);
@@ -122,10 +127,14 @@ final class AccountController
 
     public function revokeSessions(Request $request): RedirectResponse
     {
-        $data = $request->validate(['current_password' => 'required|string|max:4096']);
-        $this->changeCredentials($request, $data['current_password'], [], 'identity.sessions_revoked');
+        try {
+            $data = $request->validate(['current_password' => 'required|string|max:4096']);
+            $this->changeCredentials($request, $data['current_password'], [], 'identity.sessions_revoked');
+        } catch (ValidationException $exception) {
+            throw $exception->redirectTo(route('account.sessions'));
+        }
 
-        return to_route('identity.security')->with('account_status', 'As outras sessões foram encerradas.');
+        return to_route('account.sessions')->with('account_status', 'As outras sessões foram encerradas.');
     }
 
     /** @param array<string, string|null> $fields */

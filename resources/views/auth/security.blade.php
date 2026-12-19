@@ -72,14 +72,4 @@
             <button class="btn primary">Alterar senha</button>
         </form>
     </section>
-
-    <section class="account-card account-security" aria-labelledby="account-sessions-title">
-        <h2 id="account-sessions-title">Sessões em outros dispositivos</h2>
-        <p>Sua sessão neste navegador continua ativa.</p>
-        <form class="editor-form" method="post" action="{{ route('account.sessions.revoke') }}">
-            @csrf
-            <label>Senha atual <input type="password" name="current_password" autocomplete="current-password" required></label>
-            <button class="btn">Encerrar outras sessões</button>
-        </form>
-    </section>
 @endsection
