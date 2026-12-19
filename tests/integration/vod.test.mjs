@@ -235,10 +235,23 @@ test('envia MP4 e MKV, reproduz HLS, carrega WebVTT e encerra entregas após ret
     }
 });
 
-test('inicia sem som quando o navegador bloqueia o autoplay audível', { timeout: 30000 }, async () => {
+test('abre o vídeo com som e pede um clique se o navegador bloquear a reprodução ao recarregar', { timeout: 30000 }, async () => {
     const browser = await chromium.launch();
     try {
         const page = await browser.newPage({ baseURL: env.CINE_CATALOG_AUDIT_URL, viewport: { width: 390, height: 800 } });
+        const video = page.locator('video');
+        const start = page.locator('[data-start]');
+        const playbackAdvances = () => {
+            const media = globalThis.document.querySelector('video');
+            return !media.paused && media.currentTime > 0.2;
+        };
+        await page.goto('/title/relogio-de-papel');
+        await page.locator('.episode-play').first().click();
+        await page.waitForFunction(playbackAdvances);
+        assert.equal(await video.evaluate(element => element.muted), false);
+        await page.getByRole('button', { name: 'Silenciar' }).click();
+        assert.equal(await video.evaluate(element => element.muted), true);
+
         await page.addInitScript(() => {
             const media = globalThis.HTMLVideoElement.prototype;
             const play = media.play;
@@ -251,14 +264,14 @@ test('inicia sem som quando o navegador bloqueia o autoplay audível', { timeout
                 return play.call(this);
             };
         });
-        await page.goto('/watch/relogio-de-papel/episodes/10000000-0000-4000-8000-000000000003');
-        const video = page.locator('video');
-        await page.waitForFunction(() => globalThis.document.querySelector('video').currentTime > 0.2);
-        assert.equal(await video.evaluate(element => element.muted), true);
-        const unmute = page.locator('[data-player-unmute]');
-        await unmute.click();
+        await page.reload();
+        await start.waitFor();
+        assert.equal((await start.textContent()).trim(), 'Reproduzir');
+        assert.deepEqual(await video.evaluate(element => [element.paused, element.muted]), [true, false]);
+        await start.click();
+        await page.waitForFunction(playbackAdvances);
         assert.equal(await video.evaluate(element => element.muted), false);
-        await unmute.waitFor({ state: 'hidden' });
+        await start.waitFor({ state: 'hidden' });
     } finally {
         await browser.close();
     }
@@ -335,6 +348,13 @@ test('renova a reprodução nativa e troca a qualidade preservando posição e p
         await quality.selectOption({ label: '360p' });
         assert.match(await video.getAttribute('data-source-url'), /\/leve\.m3u8$/);
         assert.deepEqual(await video.evaluate(element => [element.paused, element.currentTime]), [true, 2]);
+        await quality.selectOption({ label: 'Automática' });
+        assert.match(await video.getAttribute('data-source-url'), /\/index\.m3u8$/);
+        const settings = page.locator('.player-settings');
+        assert.equal(await settings.getAttribute('open'), '');
+        await video.click();
+        assert.equal(await settings.getAttribute('open'), null);
+        assert.equal(await video.evaluate(element => element.paused), true);
         assert.equal(authorizations, 2);
     } finally {
         await browser.close();

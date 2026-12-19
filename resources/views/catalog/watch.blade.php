@@ -15,11 +15,14 @@
             @php($return = isset($viewing->season_number) ? route('catalog.title', ['slug' => $title->slug, 'temporada' => $viewing->season_number, 'pagina' => request()->integer('pagina', 1) > 1 ? request()->integer('pagina') : null]).'#episodes-title' : route('catalog.title', $title->slug))
             <a class="btn player-back" href="{{ $return }}"><x-icon name="arrow" /> Voltar<span class="sr-only"> para a ficha</span></a>
             <h1 id="page-heading" tabindex="-1">{{ $viewing->name }}</h1>
-            <button class="btn player-unmute" type="button" data-player-unmute hidden><x-icon name="volume" /> Ativar som</button>
         </header>
         <div class="player-start">
+            <div class="player-loading" data-player-loading>
+                <span class="player-spinner" aria-hidden="true"></span>
+                <p role="status" data-player-loading-label>Preparando reprodução…</p>
+            </div>
             <button class="btn primary" type="button" data-start hidden><x-icon name="play" /><span data-start-label>Reproduzir</span></button>
-            <p role="status" data-player-status>Preparando reprodução…</p>
+            <p role="status" data-player-status></p>
         </div>
         <div class="player-controls" role="group" aria-label="Controles de reprodução" hidden data-player-controls>
             <button class="icon player-play" type="button" data-player-toggle aria-label="Reproduzir" aria-keyshortcuts="K"><x-icon name="play" class="viewer-play" /><x-icon name="pause" class="viewer-pause" /></button>
