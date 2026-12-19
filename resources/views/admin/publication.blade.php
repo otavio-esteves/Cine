@@ -5,9 +5,6 @@
     $pending = $publicationOptions['pending'];
 @endphp
 <div id="publicacao" class="editorial-publish">
-    @if ($pendingPublication !== null)
-        <p class="editorial-publish-pending">Publicação agendada para quando o vídeo estiver pronto.</p>
-    @endif
     @if ($cover && $cover->id !== $record->active_art_id)
         <p class="editorial-publish-pending">Capa pronta: {{ $cover->source_ref }}</p>
     @endif

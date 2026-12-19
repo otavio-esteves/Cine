@@ -6,7 +6,7 @@
                 <summary><x-icon name="plus" /> Nova temporada <x-icon name="down" class="editorial-disclosure-arrow" /></summary>
                 <form method="post" action="{{ url($base.'/seasons') }}" class="editorial-form">
                     @csrf
-                    <label>Número da temporada <input name="number" type="number" min="1" max="999" required></label>
+                    <label>Número da temporada <input name="number" value="{{ old('season_id') ? '' : old('number') }}" type="number" min="1" max="999" required></label>
                     <button class="btn editorial-compact">Criar temporada</button>
                 </form>
             </details>
@@ -47,17 +47,18 @@
                     @endcan
                 @endforeach
                 @can('editorial', 'editor')
-                    <details class="editorial-disclosure" @if ((string) old('season_id') === (string) $season->id) open @endif>
+                    @php($retryEpisode = (string) old('season_id') === (string) $season->id)
+                    <details class="editorial-disclosure" @if ($retryEpisode) open @endif>
                         <summary><x-icon name="plus" /> Novo episódio <x-icon name="down" class="editorial-disclosure-arrow" /></summary>
                         <form method="post" action="{{ url($base.'/episodes') }}" class="editorial-form">
                             @csrf
                             <input name="season_id" type="hidden" value="{{ $season->id }}">
                             <div class="editorial-form-grid editorial-form-grid-two">
-                                <label>Número do episódio <input name="number" type="number" min="1" max="999" required></label>
-                                <label>Duração em segundos <input name="duration_seconds" type="number" min="1" max="86400" required></label>
+                                <label>Número do episódio <input name="number" value="{{ $retryEpisode ? old('number') : '' }}" type="number" min="1" max="999" required></label>
+                                <label>Duração em segundos <input name="duration_seconds" value="{{ $retryEpisode ? old('duration_seconds') : '' }}" type="number" min="1" max="86400" required></label>
                             </div>
-                            <label>Título <input name="name" required maxlength="255"></label>
-                            <label>Sinopse <textarea name="synopsis" maxlength="4000"></textarea></label>
+                            <label>Título <input name="name" value="{{ $retryEpisode ? old('name') : '' }}" required maxlength="255"></label>
+                            <label>Sinopse <textarea name="synopsis" maxlength="4000">{{ $retryEpisode ? old('synopsis') : '' }}</textarea></label>
                             <button class="btn editorial-compact">Criar episódio</button>
                         </form>
                     </details>

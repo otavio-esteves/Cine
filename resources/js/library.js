@@ -1,5 +1,5 @@
 const storage = () => globalThis.localStorage;
-const validId = id => typeof id === 'string' && /^[a-z0-9-]{1,100}$/.test(id);
+const validId = id => typeof id === 'string' && /^[a-z0-9-]{1,120}$/.test(id);
 export const playbackDefaults = { captions: false, resumePlayback: true, rotateHighlights: true };
 
 export function readLocal(key, fallback) {

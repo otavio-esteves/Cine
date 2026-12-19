@@ -9,7 +9,7 @@ use Illuminate\Support\Str;
 final class RestoreDecisions
 {
     public const TYPES = [
-        'media.withdrawn', 'captions.withdrawn', 'identity.permissions_updated', 'title.published', 'title.withdrawn',
+        'media.withdrawn', 'captions.withdrawn', 'captions.submitted', 'identity.permissions_updated', 'title.published', 'title.withdrawn',
         'episode.published', 'episode.withdrawn', 'season.withdrawn', 'season.published',
         'identity.invite_consumed', 'identity.RecoveryCodeReplaced', 'identity.RecoveryCodesGenerated',
         'identity.TwoFactorAuthenticationEnabled', 'identity.TwoFactorAuthenticationConfirmed', 'identity.TwoFactorAuthenticationDisabled',
@@ -55,6 +55,8 @@ final class RestoreDecisions
             }
             match ($action) {
                 'media.withdrawn' => DB::table('media_versions')->where('id', $resource)->update(['state' => 'withdrawn']),
+                'captions.submitted' => DB::table('caption_tracks')->where('version_id', $resource)
+                    ->whereNull('withdrawn_at')->update(['needs_review' => true]),
                 'captions.withdrawn' => DB::table('caption_tracks')->where('version_id', $resource)->update(['withdrawn_at' => now()]),
                 'identity.permissions_updated', 'identity.email_updated', 'identity.password_updated' => DB::table('users')->where('id', $resource)->update([
                     'active' => false, 'session_version' => DB::raw('session_version + 1'), 'remember_token' => null,
@@ -96,6 +98,9 @@ final class RestoreDecisions
 
     public function finish(): void
     {
+        // A later edit can invalidate an approval without generating a withdrawal.
+        DB::table('pending_publications')->delete();
+
         // Invites issued by releases before consumption was audited may have been used since the snapshot.
         DB::table('editorial_invites')->whereNull('used_at')->where('expires_at', '>', now())->update(['expires_at' => now()]);
 

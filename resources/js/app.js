@@ -104,7 +104,7 @@ Alpine.data('highlights', () => ({
 }));
 
 function resolveLegacy() {
-    const title = location.hash.match(/^#(?:titulo|assistir)\/([a-z0-9-]{1,80})$/);
+    const title = location.hash.match(/^#(?:titulo|assistir)\/([a-z0-9-]{1,120})$/);
     if (title) {
         location.replace('/legacy/title/' + title[1]);
         return true;
@@ -466,6 +466,8 @@ if (ficha) {
                 if (response.status >= 400 && response.status < 500) return;
                 if (response.ok) {
                     const current = await response.json();
+                    const cancel = indicator.querySelector('[data-cancel-upload]');
+                    if (cancel) cancel.hidden = ['ready', 'failed', 'expired', 'withdrawn'].includes(current.state);
                     if (statusLabels[current.state]) label.textContent = statusLabels[current.state];
                     meter.hidden = !['processing', 'ready'].includes(current.state);
                     percent.hidden = meter.hidden || !Number.isInteger(current.progress);

@@ -64,17 +64,21 @@ final class EditorialController
         $categoryText = $categoryOptions->whereIn('id', $categoryIds)->pluck('name')->implode(', ');
         $versions = DB::table('media_versions')->where('title_id', $title)->orWhereIn('episode_id', $episodes->pluck('id'))
             ->orderByRaw('created_at DESC NULLS LAST')->orderBy('id')->get();
-        $attachmentId = $request->query('envio');
-        $attachment = is_string($attachmentId) ? $versions->firstWhere('id', $attachmentId) : null;
-        $latestVideo = $record->type === 'film' ? $versions->firstWhere('kind', 'video') : null;
+        $videos = $versions->where('kind', 'video');
+        $requested = $request->query('envio');
+        $focus = is_string($requested) ? $videos->firstWhere('id', $requested) : null;
+        $focus ??= $record->type === 'film' ? $videos->first() : null;
+        $videoStatuses = $videos->filter(fn ($video) => in_array($video->state, ['pending', 'uploading'], true)
+            || ($video === $focus && $video->state !== 'ready'));
+        $captionVersions = $videos->where('state', 'ready');
+        $tracks = DB::table('caption_tracks')->whereIn('version_id', $captionVersions->pluck('id'))
+            ->get(['version_id', 'source_ref', 'withdrawn_at', 'needs_review'])->keyBy('version_id');
         $publicationOptions = Gate::allows('editorial', 'publisher') ? $publication->options($record) : null;
-        $pendingPublication = DB::table('pending_publications')->where('title_id', $title)->where('title_revision', $record->revision)->first();
-        if ($pendingPublication !== null) {
-            $latestVideo = $versions->firstWhere('id', $pendingPublication->video_id) ?? $latestVideo;
-        }
+        $pendingVideos = DB::table('pending_publications')->where('title_id', $title)
+            ->where('title_revision', $record->revision)->pluck('video_id');
         $creditText = $this->creditText($record->credits);
 
-        return view('admin.title', compact('record', 'seasons', 'episodes', 'versions', 'vod', 'categoryOptions', 'categoryIds', 'categoryText', 'creditText', 'attachment', 'latestVideo', 'publicationOptions', 'pendingPublication'));
+        return view('admin.title', compact('record', 'seasons', 'episodes', 'versions', 'vod', 'categoryOptions', 'categoryIds', 'categoryText', 'creditText', 'videoStatuses', 'captionVersions', 'tracks', 'publicationOptions', 'pendingVideos'));
     }
 
     public function saveUpload(Request $request, Publication $publication, MediaRegistration $registration, VodGateway $vod, ?string $title = null): JsonResponse|RedirectResponse
@@ -126,6 +130,9 @@ final class EditorialController
                 Audit::record($actor, 'title.created', $id);
             } else {
                 DB::table('titles')->where('id', $id)->update($metadata + ['revision' => $record->revision + 1]);
+                if (! $publish) {
+                    DB::table('pending_publications')->where('title_id', $id)->delete();
+                }
                 Audit::record($actor, 'title.updated', $id, ['revision' => $record->revision + 1]);
             }
             if ($editable) {
@@ -200,6 +207,7 @@ final class EditorialController
             abort_unless($record->revision === $revision && ($record->published_at === null || $record->withdrawn_at !== null), 409, 'Retire a publicação antes de editar os metadados.');
             abort_if($record->type !== $data['type'] && DB::table('seasons')->where('title_id', $title)->exists(), 409);
             DB::table('titles')->where('id', $title)->update($data + ['revision' => $revision + 1]);
+            DB::table('pending_publications')->where('title_id', $title)->delete();
             $this->assignCategories($title, $categories);
             Audit::record($actor, 'title.updated', $title, ['revision' => $revision + 1]);
         });
@@ -213,7 +221,11 @@ final class EditorialController
         $number = (int) $request->validate(['number' => 'required|integer|between:1,999'])['number'];
         DB::transaction(function () use ($publication, $title, $number, $actor): void {
             abort_unless($publication->lockTitle($title)->type === 'series', 422);
-            $id = DB::table('seasons')->insertGetId(['title_id' => $title, 'number' => $number]);
+            $created = DB::table('seasons')->insertOrIgnore(['title_id' => $title, 'number' => $number]);
+            if (! $created) {
+                throw ValidationException::withMessages(['number' => 'Já existe uma temporada com esse número nesta série.']);
+            }
+            $id = DB::table('seasons')->where('title_id', $title)->where('number', $number)->value('id');
             Audit::record($actor, 'season.created', (string) $id);
         });
 
@@ -256,7 +268,9 @@ final class EditorialController
             $publication->lockTitle($title);
             abort_unless(DB::table('seasons')->where('title_id', $title)->where('id', $data['season_id'])->exists(), 404);
             $id = Str::uuid()->toString();
-            DB::table('episodes')->insert($data + ['id' => $id]);
+            if (! DB::table('episodes')->insertOrIgnore($data + ['id' => $id])) {
+                throw ValidationException::withMessages(['number' => 'Já existe um episódio com esse número nesta temporada.']);
+            }
             Audit::record($actor, 'episode.created', $id);
         });
 

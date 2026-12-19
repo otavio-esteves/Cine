@@ -11,6 +11,7 @@ use App\Vod\Reconcile;
 use App\Vod\VodGateway;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -68,7 +69,10 @@ final class VodController
             $media = $publication->version($title, $version);
             abort_unless($media->kind === 'video' && $media->provider === $vod->provider() && in_array($media->state, ['pending', 'uploading'], true), 409);
             if ($media->state === 'pending') {
-                DB::table('media_versions')->where('id', $version)->update(['state' => 'uploading', 'external_id' => $version]);
+                $started = DB::table('media_versions')->where('id', $version)->where('state', 'pending')
+                    ->where(fn ($query) => $query->whereNull('created_at')->orWhere('created_at', '>', now()->subDay()))
+                    ->update(['state' => 'uploading', 'external_id' => $version]);
+                abort_unless($started === 1, 409, 'Reserva expirada. Anexe o arquivo novamente.');
                 DB::table('ingestions')->insert(['version_id' => $version, 'state' => 'pending', 'created_at' => now(), 'next_attempt_at' => now()]);
                 Audit::record($actor, 'vod.upload_authorized', $version);
             } else {
@@ -83,6 +87,23 @@ final class VodController
             'url' => $vod->path('upload', $version, $time), 'maxBytes' => $vod->uploadLimit(),
         ] + ($chunkSize === null ? [] : ['chunkBytes' => $chunkSize]))
             ->header('Cache-Control', 'no-store, private');
+    }
+
+    public function cancelUpload(Request $request, string $title, string $version, Publication $publication): RedirectResponse
+    {
+        Gate::authorize('editorial', 'editor');
+        DB::transaction(function () use ($request, $title, $version, $publication): void {
+            $publication->lockTitle($title);
+            $publication->version($title, $version);
+            $cancelled = DB::table('media_versions')->where('id', $version)->where('kind', 'video')
+                ->whereIn('state', ['pending', 'uploading'])->update(['state' => 'expired', 'updated_at' => now()]);
+            abort_unless($cancelled === 1, 409);
+            DB::table('ingestions')->where('version_id', $version)->where('state', 'pending')->update(['state' => 'expired']);
+            DB::table('pending_publications')->where('video_id', $version)->delete();
+            Audit::record((int) $request->user()?->getAuthIdentifier(), 'vod.cancelled', $version);
+        });
+
+        return to_route('admin.title', $title)->with('status', 'Envio cancelado. Você pode anexar o arquivo novamente.');
     }
 
     public function progress(string $title, string $version, Publication $publication, VodGateway $vod): JsonResponse

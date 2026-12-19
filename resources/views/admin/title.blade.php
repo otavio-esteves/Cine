@@ -26,12 +26,11 @@
         @endcan
         @isset($record)
             @php($base = url('/admin/titles/'.$record->id))
-            @php($videoStatus = $attachment?->kind === 'video' ? $attachment : $latestVideo)
-            @if ($videoStatus || $publicationOptions)
+            @if ($videoStatuses->isNotEmpty() || $publicationOptions)
                 <div class="editorial-ficha-footer">
-                    @if ($videoStatus && $videoStatus->state !== 'ready')
+                    @foreach ($videoStatuses as $videoStatus)
                         @include('admin.media-processing-status', ['version' => $videoStatus])
-                    @endif
+                    @endforeach
                     @isset($publicationOptions)
                         @include('admin.publication')
                     @endisset

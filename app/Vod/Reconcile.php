@@ -11,9 +11,23 @@ final class Reconcile
 {
     public function run(VodGateway $vod): void
     {
-        if (! $vod->enabled()) {
+        if (! $vod->enabled() || config('cine.restore_mode')) {
             return;
         }
+        // No ingestion exists until the browser requests its first upload ticket.
+        DB::transaction(function () use ($vod): void {
+            $expired = DB::table('media_versions')->where('kind', 'video')->where('provider', $vod->provider())
+                ->where('state', 'pending')->where('created_at', '<=', now()->subDay())
+                ->orderBy('created_at')->limit(100)->lock('for update skip locked')->pluck('id');
+            if ($expired->isEmpty()) {
+                return;
+            }
+            DB::table('media_versions')->whereIn('id', $expired)->update(['state' => 'expired', 'updated_at' => now()]);
+            DB::table('pending_publications')->whereIn('video_id', $expired)->delete();
+            foreach ($expired as $id) {
+                Audit::record(null, 'vod.expired', $id);
+            }
+        });
         $attempts = DB::table('ingestions')->where('ingestions.state', 'pending')->where('next_attempt_at', '<=', now())
             ->join('media_versions', 'media_versions.id', '=', 'ingestions.version_id')->where('media_versions.provider', $vod->provider())
             ->select('ingestions.*')

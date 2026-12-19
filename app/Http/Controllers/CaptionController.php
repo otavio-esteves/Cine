@@ -42,12 +42,12 @@ final class CaptionController
             abort_if(DB::table('caption_tracks')->where('version_id', $version)->whereNotNull('withdrawn_at')->exists(), 409);
             $hash = hash('sha256', $content);
             DB::table('caption_tracks')->updateOrInsert(['version_id' => $version], [
-                'content' => $content, 'source_ref' => $data['source_ref'], 'sha256' => $hash,
+                'content' => $content, 'source_ref' => $data['source_ref'], 'sha256' => $hash, 'needs_review' => false,
             ]);
             Audit::record((int) $request->user()?->getAuthIdentifier(), 'captions.submitted', $version, ['sha256' => $hash]);
         });
 
-        return to_route('admin.title', $title);
+        return redirect()->to(route('admin.title', $title).'#legendas')->with('status', 'Legenda salva.');
     }
 
     public function withdraw(Request $request, string $title, string $version, Publication $publication): RedirectResponse
@@ -56,12 +56,13 @@ final class CaptionController
         DB::transaction(function () use ($request, $publication, $title, $version): void {
             $publication->lockTitle($title);
             $publication->version($title, $version);
-            $removed = CaptionTrack::available($version)->update(['withdrawn_at' => now()]);
+            $removed = DB::table('caption_tracks')->where('version_id', $version)->whereNull('withdrawn_at')
+                ->update(['withdrawn_at' => now(), 'needs_review' => false]);
             if ($removed > 0) {
                 Audit::record((int) $request->user()?->getAuthIdentifier(), 'captions.withdrawn', $version);
             }
         });
 
-        return to_route('admin.title', $title);
+        return redirect()->to(route('admin.title', $title).'#legendas')->with('status', 'Legenda retirada.');
     }
 }

@@ -9,7 +9,7 @@ final class CaptionTrack
 {
     public static function available(string $version): Builder
     {
-        return DB::table('caption_tracks')->where('version_id', $version)->whereNull('withdrawn_at');
+        return DB::table('caption_tracks')->where('version_id', $version)->whereNull('withdrawn_at')->where('needs_review', false);
     }
 
     public static function normalize(string $content): ?string

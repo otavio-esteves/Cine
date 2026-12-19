@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { env } from 'node:process';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
@@ -27,6 +28,16 @@ test('busca, ficha, foco, links antigos e lista local no Laravel', { skip: !env.
         assert.ok(await page.evaluate(id => JSON.parse(globalThis.localStorage.getItem('cine.list')).includes(id), unavailable));
         await page.getByRole('button', { name: 'Limpar dados deste dispositivo' }).click();
         await page.getByText('Sua lista está vazia.').waitFor();
+        const legacy = 'a'.repeat(120);
+        await page.getByText('Importar ou exportar dados').click();
+        await page.getByLabel('Arquivo de dados do Cine').setInputFiles({
+            name: 'cine.json', mimeType: 'application/json',
+            buffer: Buffer.from(JSON.stringify({ format: 1, captions: false, list: [legacy, legacy + 'a', 'fixture-estacao'] })),
+        });
+        await page.getByRole('button', { name: 'Importar e substituir os dados locais' }).click();
+        await page.getByText('Dados locais importados.').waitFor();
+        assert.deepEqual(await page.evaluate(() => JSON.parse(globalThis.localStorage.getItem('cine.list'))),
+            [legacy, '10000000-0000-4000-8000-000000000001']);
         await page.goto('/#titulo/fixture-estacao');
         await page.waitForURL('**/title/estacao-das-orquideas');
         await page.goto('/');

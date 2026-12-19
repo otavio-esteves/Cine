@@ -24,4 +24,7 @@
     @if ($record->type === 'series')
         @include('admin.seasons')
     @endif
+    @if ($captionVersions->isNotEmpty() && (Gate::allows('editorial', 'editor') || Gate::allows('editorial', 'publisher')))
+        @include('admin.captions')
+    @endif
 </div>

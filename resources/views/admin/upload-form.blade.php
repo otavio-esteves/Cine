@@ -10,10 +10,10 @@
     @can('editorial', 'publisher')<input type="hidden" name="publish" value="1">@endcan
     @isset($record)<input type="hidden" name="revision" value="{{ $record->revision }}">@endisset
     <div class="editorial-form-grid editorial-form-grid-two">
-        <label>Título <input name="name" required maxlength="255" value="{{ old('name', $record->name ?? '') }}" @readonly($locked)></label>
+        <label>Título <input name="name" required maxlength="255" value="{{ old('season_id') ? ($record->name ?? '') : old('name', $record->name ?? '') }}" @readonly($locked)></label>
         <label>Slug <input name="slug" required maxlength="120" pattern="[a-z0-9]+(-[a-z0-9]+)*" value="{{ old('slug', $record->slug ?? '') }}" @readonly($locked)></label>
         @include('admin.category-select', ['fieldClass' => 'editorial-field-full'])
-        <label class="editorial-field-full">Sinopse <textarea name="synopsis" maxlength="4000" rows="4">{{ old('synopsis', $record->synopsis ?? '') }}</textarea></label>
+        <label class="editorial-field-full">Sinopse <textarea name="synopsis" maxlength="4000" rows="4">{{ old('season_id') ? ($record->synopsis ?? '') : old('synopsis', $record->synopsis ?? '') }}</textarea></label>
         <label class="editorial-field-full">Observações <textarea name="editorial_notes" maxlength="2048" rows="3">{{ old('editorial_notes', $record->editorial_notes ?? '') }}</textarea></label>
         @if ($series && $videoAllowed)
             <label class="editorial-field-full">Episódio <select name="episode_id">

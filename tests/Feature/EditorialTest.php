@@ -3,6 +3,7 @@
 use App\Mail\EmailChangeNotice;
 use App\Mail\SignInCode;
 use App\Models\User;
+use App\Operations\RestoreDecisions;
 use App\Vod\Reconcile;
 use App\Vod\VodGateway;
 use Database\Seeders\AuditCatalogSeeder;
@@ -588,3 +589,134 @@ it('entrega a legenda editorial após validação e permite a retirada', functio
     $this->get(URL::temporarySignedRoute('playback.captions', now()->addMinute(), ['version' => $version], absolute: false))->assertNotFound();
     $this->postJson("/playback/$version/authorize")->assertJsonPath('tracks', []);
 });
+
+it('publica dois episódios da mesma série independentemente da ordem de conclusão', function (bool $reverse) {
+    $this->seed(AuditCatalogSeeder::class);
+    $actor = editorialUser(['editor', 'publisher']);
+    $this->actingAs($actor)->withSession(['identity.version' => 1, 'identity.mfa' => [$actor->id, 1]]);
+    $title = AuditCatalogSeeder::SERIES;
+    $second = (string) Str::uuid();
+    DB::table('episodes')->insert([
+        'id' => $second, 'season_id' => DB::table('seasons')->where('title_id', $title)->value('id'),
+        'number' => 2, 'name' => 'Segundo',
+    ]);
+    $uploads = [];
+    foreach ([AuditCatalogSeeder::EPISODE, $second] as $index => $episode) {
+        $save = $this->postJson(route('admin.upload.update', $title), [
+            'name' => 'Relógio de Papel', 'slug' => 'relogio-de-papel', 'episode_id' => $episode,
+            'video_name' => "ep$index.mp4", 'revision' => 1 + $index, 'publish' => true,
+        ])->assertOk()->assertJsonPath('message', 'Publicação agendada para quando o vídeo estiver pronto.');
+        $this->postJson($save->json('ticketUrl'))->assertOk();
+        $uploads[$episode] = DB::table('pending_publications')->where('episode_id', $episode)->value('video_id');
+    }
+    $this->assertDatabaseCount('pending_publications', 2);
+    $this->get(route('admin.title', $title))->assertOk()->assertSee('ep0.mp4')->assertSee('ep1.mp4');
+    $this->post("/admin/titles/$title/media", [
+        'kind' => 'art', 'source_ref' => 'Nova capa',
+        'image' => UploadedFile::fake()->createWithContent('capa.png', file_get_contents(base_path('cine-fixtures/catalog-cover.png'))),
+    ])->assertRedirect();
+    $this->post("/admin/titles/$title/publish", ['revision' => 3])->assertConflict();
+    $this->assertDatabaseHas('titles', ['id' => $title, 'revision' => 3, 'active_art_id' => AuditCatalogSeeder::SERIES_ART]);
+    $this->assertDatabaseCount('pending_publications', 2);
+    Http::fake(['vod:8099/*' => Http::response(['state' => 'processed', 'sha256' => str_repeat('a', 64)])]);
+    DB::table('ingestions')->update(['next_attempt_at' => now()->addHour()]);
+    foreach ($reverse ? array_reverse($uploads, true) : $uploads as $episode => $video) {
+        DB::table('ingestions')->where('version_id', $video)->update(['next_attempt_at' => now()]);
+        app(Reconcile::class)->run(app(VodGateway::class));
+        $this->assertDatabaseHas('episodes', ['id' => $episode, 'active_video_id' => $video]);
+    }
+    $this->assertDatabaseCount('pending_publications', 0);
+})->with([true, false]);
+
+it('rejeita números repetidos no mesmo escopo sem perder os dados do formulário', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $actor = editorialUser(['editor']);
+    $this->actingAs($actor)->withSession(['identity.version' => 1, 'identity.mfa' => [$actor->id, 1]]);
+    $title = AuditCatalogSeeder::SERIES;
+    $season = DB::table('seasons')->where('title_id', $title)->value('id');
+    $this->postJson("/admin/titles/$title/seasons", ['number' => 1])->assertUnprocessable()->assertJsonValidationErrors('number');
+    $data = ['season_id' => $season, 'number' => 1, 'name' => 'Episódio repetido', 'duration_seconds' => 12];
+    $this->postJson("/admin/titles/$title/episodes", $data)->assertUnprocessable()->assertJsonValidationErrors('number');
+    $this->from(route('admin.title', $title))->post("/admin/titles/$title/episodes", $data)
+        ->assertSessionHasErrors('number')->assertSessionHasInput('name', $data['name']);
+    $this->get(route('admin.title', $title))->assertOk()->assertSee('Episódio repetido')->assertSee('Relógio de Papel');
+});
+
+it('expira reservas sem ticket e permite cancelar um envio sem alterar o vídeo publicado', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $actor = editorialUser(['editor', 'publisher']);
+    $this->actingAs($actor)->withSession(['identity.version' => 1, 'identity.mfa' => [$actor->id, 1]]);
+    $id = AuditCatalogSeeder::FILM;
+    $form = ['name' => 'Filme', 'slug' => 'estacao-das-orquideas', 'publish' => true];
+    $first = $this->postJson(route('admin.upload.update', $id), $form + ['revision' => 1, 'video_name' => 'interrompido.mkv'])->assertOk();
+    DB::table('media_versions')->where('source_ref', 'interrompido.mkv')->update(['created_at' => now()->subDays(2)]);
+    app(Reconcile::class)->run(app(VodGateway::class));
+    $this->assertDatabaseHas('media_versions', ['source_ref' => 'interrompido.mkv', 'state' => 'expired']);
+    $this->assertDatabaseCount('pending_publications', 0);
+    $this->postJson($first->json('ticketUrl'))->assertConflict();
+    $next = $this->postJson(route('admin.upload.update', $id), $form + ['revision' => 2, 'video_name' => 'novo.mkv'])->assertOk();
+    $this->postJson($next->json('ticketUrl'))->assertOk();
+    $video = DB::table('pending_publications')->value('video_id');
+    $this->post(route('admin.video.cancel', [$id, $video]))->assertRedirect();
+    $this->assertDatabaseHas('ingestions', ['version_id' => $video, 'state' => 'expired']);
+    $this->assertDatabaseCount('pending_publications', 0);
+    $this->post(route('admin.video.cancel', [$id, AuditCatalogSeeder::VIDEO]))->assertConflict();
+    $this->assertDatabaseHas('titles', ['id' => $id, 'active_video_id' => AuditCatalogSeeder::VIDEO]);
+});
+
+it('descarta aprovações antigas ao restaurar e bloqueia legendas substituídas depois da cópia', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $actor = editorialUser(['editor', 'publisher']);
+    $this->actingAs($actor)->withSession(['identity.version' => 1, 'identity.mfa' => [$actor->id, 1]]);
+    $id = AuditCatalogSeeder::FILM;
+    $form = ['name' => 'Filme', 'slug' => 'estacao-das-orquideas'];
+    DB::table('titles')->where('id', $id)->update(['published_at' => null]);
+    $save = $this->postJson(route('admin.upload.update', $id), $form + ['revision' => 1, 'publish' => true, 'video_name' => 'rascunho.mkv'])->assertOk();
+    $this->postJson($save->json('ticketUrl'))->assertOk();
+    $restore = app(RestoreDecisions::class);
+    $video = AuditCatalogSeeder::EPISODE_VIDEO;
+    $captionUrl = '/admin/titles/'.AuditCatalogSeeder::SERIES."/media/$video/captions";
+    $caption = fn () => ['captions' => UploadedFile::fake()->createWithContent('revisao.vtt', "WEBVTT\n\n00:00:00.000 --> 00:00:03.000\nCorreção\n"), 'source_ref' => 'Revisão'];
+
+    DB::beginTransaction();
+    $this->postJson(route('admin.upload.update', $id), $form + ['revision' => 2, 'synopsis' => 'Revisar'])->assertOk();
+    $this->post($captionUrl, $caption())->assertRedirect();
+    $decisions = $restore->export()->all();
+    DB::rollBack();
+    $this->assertDatabaseCount('pending_publications', 1);
+    for ($i = 0; $i < 2; $i++) {
+        foreach ($decisions as $event) {
+            $restore->apply((array) $event);
+        }
+        $restore->finish();
+    }
+    Http::fake(['vod:8099/*' => Http::response(['state' => 'processed', 'sha256' => str_repeat('b', 64)])]);
+    app(Reconcile::class)->run(app(VodGateway::class));
+    $this->assertDatabaseHas('media_versions', ['source_ref' => 'rascunho.mkv', 'state' => 'ready']);
+    $this->get('/title/estacao-das-orquideas')->assertNotFound();
+    $this->postJson("/playback/$video/authorize")->assertJsonPath('tracks', []);
+    $this->post($captionUrl, $caption())->assertRedirect();
+    $track = $this->postJson("/playback/$video/authorize")->json('tracks.0.url');
+    $this->get($track)->assertOk()->assertSee('Correção');
+});
+
+it('impede a publicação tardia após retirada ou perda de permissão', function (bool $withdraw) {
+    $this->seed(AuditCatalogSeeder::class);
+    $actor = editorialUser(['editor', 'publisher']);
+    $this->actingAs($actor)->withSession(['identity.version' => 1, 'identity.mfa' => [$actor->id, 1]]);
+    $id = AuditCatalogSeeder::FILM;
+    $save = $this->postJson(route('admin.upload.update', $id), [
+        'name' => 'Filme', 'slug' => 'estacao-das-orquideas', 'publish' => true, 'revision' => 1, 'video_name' => 'substituto.mkv',
+    ])->assertOk();
+    $this->postJson($save->json('ticketUrl'))->assertOk();
+    if ($withdraw) {
+        $this->post("/admin/titles/$id/withdraw", ['revision' => 2])->assertRedirect();
+    } else {
+        $actor->update(['roles' => ['editor']]);
+    }
+    Http::fake(['vod:8099/*' => Http::response(['state' => 'processed', 'sha256' => str_repeat('c', 64)])]);
+    app(Reconcile::class)->run(app(VodGateway::class));
+    $this->assertDatabaseCount('pending_publications', 0);
+    $this->assertDatabaseHas('titles', ['id' => $id, 'active_video_id' => AuditCatalogSeeder::VIDEO]);
+    $this->get('/title/estacao-das-orquideas')->assertStatus($withdraw ? 404 : 200);
+})->with([true, false]);

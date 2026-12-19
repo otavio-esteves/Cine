@@ -28,7 +28,7 @@ Route::get('/art/{version}', [MediaController::class, 'art'])->whereUuid('versio
 Route::get('/library', [CatalogController::class, 'library'])->name('catalog.library');
 Route::view('/licencas', 'catalog.licenses')->name('catalog.licenses');
 Route::get('/highlights', [CatalogController::class, 'highlights'])->middleware('throttle:catalog-highlights');
-Route::get('/legacy/title/{id}', [CatalogController::class, 'legacy'])->where('id', '[a-z0-9-]{1,80}');
+Route::get('/legacy/title/{id}', [CatalogController::class, 'legacy'])->where('id', '[a-z0-9-]{1,120}');
 Route::prefix('conta')->name('account.')->middleware(['auth', ActiveAccount::class])->group(function (): void {
     Route::get('/', [AccountController::class, 'profile'])->name('profile');
     Route::get('/perfil', [AccountController::class, 'details'])->name('details');
@@ -87,6 +87,7 @@ Route::prefix('admin')->middleware(['auth', ActiveAccount::class])->group(functi
         Route::post('/titles/{title}/media', [MediaController::class, 'store'])->whereUuid('title');
         Route::get('/titles/{title}/media/{version}/cover', [MediaController::class, 'previewCover'])->whereUuid(['title', 'version'])->name('admin.cover.preview');
         Route::get('/titles/{title}/media/{version}/progress', [VodController::class, 'progress'])->whereUuid(['title', 'version'])->name('admin.video.progress');
+        Route::post('/titles/{title}/media/{version}/cancel', [VodController::class, 'cancelUpload'])->whereUuid(['title', 'version'])->name('admin.video.cancel');
         Route::prefix('/titles/{title}/media/{version}/captions')->group(function (): void {
             Route::post('/', [CaptionController::class, 'store'])->whereUuid(['title', 'version']);
             Route::post('/withdraw', [CaptionController::class, 'withdraw'])->whereUuid(['title', 'version']);
