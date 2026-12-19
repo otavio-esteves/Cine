@@ -44,6 +44,7 @@ bash scripts/check-package.sh
 "${audit_compose[@]}" up -d --wait --wait-timeout 90 app web scheduler vod
 "${audit_compose[@]}" run --rm --no-deps -e CINE_CATALOG_AUDIT_URL=http://web:8080 e2e node --test tests/integration/catalog.test.mjs
 "${audit_compose[@]}" exec -T vod python3 - < "$root/tests/vod_restart.py"
+"${audit_compose[@]}" exec -T vod python3 - < "$root/tests/vod_sync.py"
 film_version=10000000-0000-4000-8000-000000000004
 episode_version=10000000-0000-4000-8000-000000000007
 "${audit_compose[@]}" exec -T vod python3 service.py fixture "$film_version"

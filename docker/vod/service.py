@@ -152,7 +152,7 @@ def run_conversion(command, timeout, progress, duration, begin, end):
 def package_full_video(source, output, progress=None):
     metadata = json.loads(subprocess.check_output([
         "ffprobe", "-v", "error", *input_options(source),
-        "-show_entries", "stream=codec_type,codec_name,profile,pix_fmt,channels,channel_layout,start_time:stream_disposition=attached_pic:format=duration,start_time",
+        "-show_entries", "stream=codec_type,codec_name,profile,pix_fmt,channels,channel_layout:stream_disposition=attached_pic:format=duration",
         "-of", "json", str(source),
     ], timeout=30))
     tracks = metadata.get("streams", [])
@@ -183,19 +183,15 @@ def package_full_video(source, output, progress=None):
         if audio is not None and not (audio.get("codec_name") == "aac" and audio.get("profile") == "LC"
                                       and audio.get("channel_layout") in ("mono", "stereo")):
             # Encoding audio in the HLS muxing pass can put packets in later video segments.
+            # Pad gaps from packet timestamps, even when the container reports an audio start of zero.
             video_start = 45
             run_conversion([
                 *ffmpeg, "-copyts", "-start_at_zero", *video_input, "-map", "0:a:0",
+                "-af", "aresample=async=1:first_pts=0",
                 "-c:a", "aac", "-ac", "1" if audio.get("channels") == 1 else "2", "-b:a", "192k",
                 "-avoid_negative_ts", "disabled", str(sound),
             ], timeout, progress, duration, 0, video_start)
-            try:
-                origin = float(metadata.get("format", {}).get("start_time", 0))
-                audio_offset = float(audio.get("start_time", origin)) - origin
-            except (TypeError, ValueError):
-                audio_offset = 0
-            # Normalize the intermediate AAC timestamps and retain the source track offset.
-            inputs = [*video_input, "-itsoffset", str(audio_offset), "-i", str(sound)]
+            inputs = [*video_input, "-i", str(sound)]
             audio_map = "1:a:0"
         run_conversion([
             *ffmpeg, *inputs, "-map", "0:V:0", "-map", audio_map,
