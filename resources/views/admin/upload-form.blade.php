@@ -35,8 +35,21 @@
                 <small>Envio de vídeo indisponível.</small>
             @endif
         </label>
+            </label>
     </div>
-    <button class="btn primary" type="submit"><span>{{ Gate::allows('editorial', 'publisher') ? 'Salvar e Publicar' : 'Salvar alterações' }}</span></button>
+    <div class="editorial-publish-actions">
+        @can('editorial', 'publisher')
+            @isset($record)
+                <button type="button" class="btn editorial-danger" data-delete-title aria-haspopup="dialog" aria-controls="delete-title">
+                    <x-icon name="trash" /> Deletar obra
+                </button>
+                @if ($locked)
+                    <button type="submit" class="btn" form="withdraw-title">Remover publicação</button>
+                @endif
+            @endisset
+        @endcan
+        <button class="btn primary" type="submit" data-save-title><span>{{ Gate::allows('editorial', 'publisher') ? 'Salvar e Publicar' : 'Salvar alterações' }}</span></button>
+    </div>
     <a data-saved-work hidden>Ver obra salva</a>
     <p role="status"></p>
 </form>

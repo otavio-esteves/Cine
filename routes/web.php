@@ -78,6 +78,7 @@ Route::prefix('admin')->middleware(['auth', ActiveAccount::class])->group(functi
         Route::post('/titles/{title}/upload', [MediaController::class, 'store'])->whereUuid('title')->name('admin.upload.store');
         Route::post('/titles/{title}/files', [EditorialController::class, 'saveUpload'])->whereUuid('title')->name('admin.upload.update');
         Route::post('/titles/{title}', [EditorialController::class, 'update'])->whereUuid('title');
+        Route::delete('/titles/{title}', [EditorialController::class, 'destroy'])->whereUuid('title')->name('admin.title.destroy');
         Route::post('/titles/{title}/seasons', [EditorialController::class, 'season'])->whereUuid('title');
         Route::post('/titles/{title}/seasons/{season}', [EditorialController::class, 'seasonVisibility'])->whereUuid('title')->whereNumber('season');
         Route::post('/titles/{title}/episodes', [EditorialController::class, 'episode'])->whereUuid('title');

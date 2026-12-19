@@ -2,6 +2,7 @@
 
 namespace App\Operations;
 
+use App\Editorial\TitleDeletion;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\LazyCollection;
 use Illuminate\Support\Str;
@@ -9,7 +10,7 @@ use Illuminate\Support\Str;
 final class RestoreDecisions
 {
     public const TYPES = [
-        'media.withdrawn', 'captions.withdrawn', 'captions.submitted', 'identity.permissions_updated', 'title.published', 'title.withdrawn',
+        'media.withdrawn', 'captions.withdrawn', 'captions.submitted', 'identity.permissions_updated', 'title.published', 'title.withdrawn', 'title.deleted',
         'episode.published', 'episode.withdrawn', 'season.withdrawn', 'season.published',
         'identity.invite_consumed', 'identity.RecoveryCodeReplaced', 'identity.RecoveryCodesGenerated',
         'identity.TwoFactorAuthenticationEnabled', 'identity.TwoFactorAuthenticationConfirmed', 'identity.TwoFactorAuthenticationDisabled',
@@ -72,6 +73,7 @@ final class RestoreDecisions
                     'email_code_confirmed_at' => null,
                 ]),
                 'identity.invite_consumed' => DB::table('editorial_invites')->where('id', $resource)->whereNull('used_at')->update(['used_at' => now()]),
+                'title.deleted' => TitleDeletion::remove($resource),
                 'title.published', 'title.withdrawn' => DB::table('titles')->where('id', $resource)->update([
                     'withdrawn_at' => now(), 'revision' => DB::raw('revision + 1'),
                 ]),

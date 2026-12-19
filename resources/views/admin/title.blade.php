@@ -26,6 +26,21 @@
         @endcan
         @isset($record)
             @php($base = url('/admin/titles/'.$record->id))
+            @can('editorial', 'editor')
+                @can('editorial', 'publisher')
+                    <dialog id="delete-title" class="editorial-delete" aria-labelledby="delete-heading" aria-describedby="delete-note">
+                        <h2 id="delete-heading">Deletar “{{ $record->name }}”?</h2>
+                        <p id="delete-note">A obra será apagada definitivamente do Cine, incluindo @if ($record->type === 'series')temporadas, episódios, @endif capas, legendas e agendamentos. Os arquivos de vídeo continuarão no provedor.</p>
+                        <form class="editorial-publish-actions" method="post" action="{{ route('admin.title.destroy', $record->id) }}">
+                            @csrf
+                            @method('DELETE')
+                            <input type="hidden" name="revision" value="{{ $record->revision }}">
+                            <button class="btn" type="button" data-cancel-delete autofocus>Cancelar</button>
+                            <button class="btn editorial-danger" type="submit" name="confirm" value="1">Deletar definitivamente</button>
+                        </form>
+                    </dialog>
+                @endcan
+            @endcan
             @if ($videoStatuses->isNotEmpty() || $publicationOptions)
                 <div class="editorial-ficha-footer">
                     @foreach ($videoStatuses as $videoStatus)

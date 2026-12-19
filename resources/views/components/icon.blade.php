@@ -7,6 +7,7 @@
         @case('grid') <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/> @break
         @case('film') <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18m10-18v18M3 9h4m-4 6h4m10-6h4m-4 6h4"/> @break
         @case('plus') <path d="M12 5v14M5 12h14"/> @break
+        @case('trash') <path d="M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7"/> @break
         @case('check') <path d="m5 12 4 4L19 6"/> @break
         @case('info') <circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/> @break
         @case('search') <circle cx="10.7" cy="10.7" r="6.5"/><path d="m16 16 4 4"/> @break

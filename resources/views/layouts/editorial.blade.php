@@ -10,12 +10,20 @@
             <span>Editorial</span>
         </div>
         <nav class="editorial-topbar-actions" aria-label="Acesso rápido">
-            <a class="header-action" href="{{ route('catalog.home') }}"><x-icon name="external" /> <span>Ver catálogo</span></a>
+            <a class="header-action" aria-label="Ver catálogo" title="Ver catálogo" href="{{ route('catalog.home') }}"><x-icon name="external" /> <span>Ver catálogo</span></a>
             <a class="header-action header-avatar" href="{{ route('account.profile') }}" aria-label="Minha conta" title="Minha conta">
                 <x-account-avatar :user="auth()->user()" />
             </a>
         </nav>
     </header>
+
+    @if (session('status') && request()->routeIs('admin.index', 'admin.title'))
+        <div class="editorial-toast" data-editorial-toast>
+            <span class="editorial-toast-icon"><x-icon name="check" /></span>
+            <span role="status" aria-atomic="true">{{ session('status') }}</span>
+            <button type="button" aria-label="Fechar notificação"><x-icon name="close" /></button>
+        </div>
+    @endif
 
     <div class="editorial-layout">
         <nav class="editorial-sidebar" aria-label="Navegação editorial">
@@ -36,7 +44,7 @@
 
         <main id="principal" class="editorial-main" tabindex="-1">
             @yield('editorial-heading')
-            @if (session('status'))
+            @if (session('status') && ! request()->routeIs('admin.index', 'admin.title'))
                 <x-account-feedback :message="session('status')" />
             @endif
             @section('editorial-errors')

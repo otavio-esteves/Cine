@@ -446,6 +446,8 @@ it('agenda a publicação no mesmo envio e consulta o progresso até o vídeo fi
     $this->assertDatabaseHas('titles', ['id' => $title, 'active_video_id' => $version]);
     $this->assertDatabaseMissing('pending_publications', ['title_id' => $title]);
     $this->getJson($progress)->assertOk()->assertJsonPath('progress', 100)->assertJsonPath('state', 'ready');
+    $this->get($save->json('destination'))->assertOk()->assertSee('data-editorial-toast', false)->assertSee('Obra publicada.');
+    $this->get($save->json('destination'))->assertOk()->assertDontSee('data-editorial-toast', false);
 });
 
 it('mantém a edição e o envio de novas versões de obras e episódios pelo mesmo formulário', function () {
@@ -508,6 +510,8 @@ it('publica uma ficha simples quando os dois arquivos estão prontos', function 
     $this->get(route('admin.title', $film))->assertOk()->assertSee('>Publicar</button>', false)->assertDontSee('Arquivos e direitos');
     $this->post("/admin/titles/$film/publish", ['revision' => 1])
         ->assertRedirect(route('admin.title', $film).'#publicacao')->assertSessionHas('status', 'Obra publicada.');
+    $this->get(route('admin.title', $film))->assertSee('data-editorial-toast', false)->assertSee('Obra publicada.')
+        ->assertDontSee('data-account-feedback', false);
     $this->get('/title/estacao-das-orquideas')->assertOk();
 
     $series = AuditCatalogSeeder::SERIES;
@@ -719,4 +723,75 @@ it('impede a publicação tardia após retirada ou perda de permissão', functio
     $this->assertDatabaseCount('pending_publications', 0);
     $this->assertDatabaseHas('titles', ['id' => $id, 'active_video_id' => AuditCatalogSeeder::VIDEO]);
     $this->get('/title/estacao-das-orquideas')->assertStatus($withdraw ? 404 : 200);
+    $this->get($save->json('destination'))->assertOk()->assertDontSee('Obra publicada.');
 })->with([true, false]);
+
+it('pesquisa a lista completa por título ou slug e preserva a pesquisa na paginação', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $actor = editorialUser(['editor']);
+    $this->actingAs($actor)->withSession(['identity.version' => 1, 'identity.mfa' => [$actor->id, 1]]);
+    foreach (range(1, 25) as $number) {
+        DB::table('titles')->insert([
+            'id' => (string) Str::uuid(), 'name' => "Ficção $number", 'search_name' => "ficcao $number",
+            'slug' => "filme-$number", 'type' => 'film', 'year' => 2025,
+        ]);
+    }
+    $this->get('/admin?q=FICCAO')->assertOk()->assertSee('25 resultados')->assertSee('q=FICCAO')->assertDontSee('Relógio de Papel');
+    $this->get('/admin?q=FICCAO&page=2')->assertOk()->assertSee('Ficção 9');
+    $this->get('/admin?q=filme-25')->assertOk()->assertSee('Ficção 25')->assertSee('1 resultado');
+    $this->get('/admin?q=RELOGIO')->assertOk()->assertSee('Relógio de Papel');
+    $this->get('/admin?q=FICCAO', ['X-Requested-With' => 'XMLHttpRequest'])->assertOk()
+        ->assertSee('id="work-results"', false)->assertSee('25 resultados')->assertSee('q=FICCAO')
+        ->assertDontSee('Painel editorial')->assertDontSee('Nova obra');
+    $this->get('/admin?q=%25')->assertOk()->assertSee('Nenhuma obra encontrada')->assertSee('Ver todas as obras');
+    $this->get('/admin?q[]=x')->assertUnprocessable();
+});
+
+it('exige edição e publicação juntas para deletar uma obra', function (string $role) {
+    $this->seed(AuditCatalogSeeder::class);
+    $actor = editorialUser([$role]);
+    $this->actingAs($actor)->withSession(['identity.version' => 1, 'identity.mfa' => [$actor->id, 1]]);
+    $id = AuditCatalogSeeder::FILM;
+    $this->get(route('admin.title', $id))->assertOk()->assertDontSee('Deletar obra');
+    $this->delete(route('admin.title.destroy', $id), ['revision' => 1, 'confirm' => 1])->assertForbidden();
+    $this->assertDatabaseHas('titles', ['id' => $id]);
+})->with(['editor', 'publisher', 'identity']);
+
+it('confirma a exclusão da série e remove apenas os vínculos dela inclusive após recuperação', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $actor = editorialUser(['editor', 'publisher']);
+    $this->actingAs($actor)->withSession(['identity.version' => 1, 'identity.mfa' => [$actor->id, 1]]);
+    $id = AuditCatalogSeeder::SERIES;
+    $url = route('admin.title.destroy', $id);
+    $this->get(route('admin.title', $id))->assertOk()->assertSeeInOrder(['Deletar obra', 'Remover publicação', 'Salvar e Publicar']);
+    $this->deleteJson($url, ['revision' => 1])->assertJsonValidationErrors('confirm');
+    $save = $this->postJson(route('admin.upload.update', $id), [
+        'name' => 'Relógio de Papel', 'slug' => 'relogio-de-papel', 'episode_id' => AuditCatalogSeeder::EPISODE,
+        'video_name' => 'segundo.mkv', 'revision' => 1, 'publish' => true,
+    ])->assertOk();
+    $this->postJson($save->json('ticketUrl'))->assertOk();
+    $pending = DB::table('pending_publications')->where('title_id', $id)->value('video_id');
+    DB::table('vod_events')->insert(['event_id' => 'exclusao', 'version_id' => $pending, 'received_at' => now()]);
+    $this->delete($url, ['revision' => 1, 'confirm' => 1])->assertConflict();
+    $this->assertDatabaseHas('titles', ['id' => $id]);
+    $restore = app(RestoreDecisions::class);
+    DB::beginTransaction();
+    $this->delete($url, ['revision' => 2, 'confirm' => 1])->assertRedirect(route('admin.index'));
+    $this->get(route('admin.index'))->assertSee('data-editorial-toast', false)->assertSee('Obra deletada.');
+    $this->assertDatabaseMissing('titles', ['id' => $id]);
+    $this->assertDatabaseMissing('episodes', ['id' => AuditCatalogSeeder::EPISODE]);
+    $this->assertDatabaseMissing('caption_tracks', ['version_id' => AuditCatalogSeeder::EPISODE_VIDEO]);
+    $this->assertDatabaseMissing('media_versions', ['id' => $pending]);
+    $this->assertDatabaseMissing('ingestions', ['version_id' => $pending]);
+    $this->assertDatabaseMissing('vod_events', ['version_id' => $pending]);
+    $this->assertDatabaseMissing('pending_publications', ['title_id' => $id]);
+    $this->assertDatabaseHas('audit_events', ['actor_id' => $actor->id, 'resource' => $id, 'action' => 'title.deleted']);
+    $event = $restore->export()->firstWhere('action', 'title.deleted');
+    DB::rollBack();
+    $this->assertDatabaseHas('titles', ['id' => $id]);
+    $restore->apply((array) $event);
+    $restore->apply((array) $event);
+    $this->get(route('admin.title', $id))->assertNotFound();
+    $this->get('/title/relogio-de-papel')->assertNotFound();
+    $this->get('/title/estacao-das-orquideas')->assertOk();
+});

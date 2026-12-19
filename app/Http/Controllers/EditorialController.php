@@ -6,7 +6,9 @@ use App\Catalog\Catalog;
 use App\Editorial\Audit;
 use App\Editorial\MediaRegistration;
 use App\Editorial\Publication;
+use App\Editorial\TitleDeletion;
 use App\Models\User;
+use App\Vod\Playback;
 use App\Vod\VodGateway;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
@@ -30,12 +32,41 @@ final class EditorialController
         'slug.unique' => 'Esse slug já está em uso. Escolha outro para a obra.',
     ];
 
-    public function index(Catalog $catalog): View
+    public function index(Request $request, Catalog $catalog): View
     {
-        $titles = DB::table('titles')->orderBy('name')->orderBy('id')->paginate(24);
+        $term = $request->query('q') ?? '';
+        abort_unless(is_string($term) && mb_strlen($term) <= 255, 422);
+        $term = trim($term);
+        $search = Catalog::normalize($term);
+        $titles = DB::table('titles')
+            ->select(['id', 'name', 'type', 'year', 'published_at', 'withdrawn_at'])
+            ->when($term !== '', fn ($query) => $query->whereRaw(
+                '(strpos(search_name, ?) > 0 OR strpos(slug, ?) > 0)', [$search, $search]
+            ))
+            ->orderBy('name')->orderBy('id')->paginate(24)->appends(['q' => $term]);
         $covers = $catalog->titles()->whereIn('titles.id', $titles->pluck('id'))->pluck('active_art_id', 'id');
 
-        return view('admin.index', compact('titles', 'covers'));
+        $total = $titles->total();
+        $summary = $term !== ''
+            ? ($total === 1 ? '1 resultado' : $total.' resultados')
+            : ($total === 1 ? '1 obra cadastrada' : $total.' obras cadastradas');
+
+        return view($request->ajax() ? 'admin.work-results' : 'admin.index', compact('titles', 'covers', 'term', 'summary'));
+    }
+
+    public function destroy(Request $request, string $title, Publication $publication): RedirectResponse
+    {
+        Gate::authorize('editorial', 'editor');
+        $actor = $this->actor($request, 'publisher');
+        $data = $request->validate(['revision' => 'required|integer|min:1', 'confirm' => 'accepted']);
+        DB::transaction(function () use ($publication, $actor, $title, $data): void {
+            $record = $publication->lockTitle($title);
+            abort_unless($record->revision === (int) $data['revision'], 409, 'A obra foi alterada. Reabra a ficha antes de deletar.');
+            TitleDeletion::remove($title);
+            Audit::record($actor, 'title.deleted', $title, ['revision' => $record->revision]);
+        });
+
+        return to_route('admin.index')->with('status', 'Obra deletada.');
     }
 
     public function show(Request $request, VodGateway $vod, Publication $publication, ?string $title = null): View|RedirectResponse
@@ -67,6 +98,12 @@ final class EditorialController
         $videos = $versions->where('kind', 'video');
         $requested = $request->query('envio');
         $focus = is_string($requested) ? $videos->firstWhere('id', $requested) : null;
+        // The upload ticket and polling requests outlive the usual one-request flash.
+        if ($focus !== null && ! in_array($focus->state, ['pending', 'uploading'], true)
+            && $request->session()->pull("publication.{$focus->id}") && $focus->state === 'ready'
+            && app(Playback::class)->publicVersion($focus->id, app(Catalog::class)) !== null) {
+            $request->session()->now('status', $focus->episode_id === null ? 'Obra publicada.' : 'Episódio publicado.');
+        }
         $focus ??= $record->type === 'film' ? $videos->first() : null;
         $videoStatuses = $videos->filter(fn ($video) => in_array($video->state, ['pending', 'uploading'], true)
             || ($video === $focus && $video->state !== 'ready'));
@@ -150,6 +187,9 @@ final class EditorialController
         });
 
         $destination = route('admin.title', array_filter(['title' => $id, 'episode' => $episode, 'envio' => $version]));
+        if ($publish && isset($data['video_name']) && $version !== null) {
+            $request->session()->put("publication.$version", true);
+        }
         if ($publish || $version === null) {
             $request->session()->flash('status', $message);
         }

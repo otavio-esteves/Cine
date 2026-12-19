@@ -71,6 +71,35 @@ test('envia MP4 e MKV, reproduz HLS, carrega WebVTT e encerra entregas após ret
         assert.ok((await mobileEditorialLink.boundingBox()).x < (await mobileAccountLink.boundingBox()).x);
         await mobileEditorialLink.click();
         await operator.waitForURL('**/admin');
+        const list = operator.getByRole('region', { name: 'Obras' });
+        const create = list.getByRole('link', { name: 'Nova obra' });
+        const search = list.getByRole('searchbox', { name: 'Pesquisar obras' });
+        const submit = list.getByRole('button', { name: 'Buscar' });
+        const headerItems = [list.getByRole('heading', { name: 'Obras' }), search, submit, create];
+        const centers = await Promise.all(headerItems.map(async item => {
+            const box = await item.boundingBox();
+            return box.y + box.height / 2;
+        }));
+        assert.ok(Math.max(...centers) - Math.min(...centers) < 2);
+        let requests = 0;
+        operator.on('request', request => {
+            if (request.resourceType() === 'fetch' && new URL(request.url()).pathname === '/admin') requests++;
+        });
+        await search.pressSequentially('orquideas');
+        await list.getByText('1 resultado', { exact: true }).waitFor();
+        assert.equal(requests, 1);
+        assert.equal(await search.evaluate(input => input === globalThis.document.activeElement), true);
+        assert.equal(new URL(operator.url()).searchParams.get('q'), 'orquideas');
+        await search.fill('xyz-inexistente');
+        await list.getByText('Nenhuma obra encontrada').waitFor();
+        await search.clear();
+        await list.getByText('2 obras cadastradas', { exact: true }).waitFor();
+        assert.equal(new URL(operator.url()).search, '');
+        await search.fill('orquideas');
+        await submit.click();
+        await list.getByText('1 resultado', { exact: true }).waitFor();
+        assert.equal(await list.getByRole('row').count(), 2);
+        assert.ok(await operator.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth));
         const titleUrl = `**/admin/titles/${title}`;
         const work = operator.getByRole('row').filter({ hasText: 'Estação das Orquídeas' });
         const statusCell = work.getByRole('cell', { name: 'Publicada' });
@@ -84,6 +113,7 @@ test('envia MP4 e MKV, reproduz HLS, carrega WebVTT e encerra entregas após ret
         await work.getByRole('link').press('Enter');
         await operator.waitForURL(titleUrl);
         const upload = operator.locator('form[data-editorial-upload]');
+        const toast = operator.locator('[data-editorial-toast]');
         const picker = upload.locator('[data-category-picker]');
         const category = picker.getByRole('checkbox', { name: 'Ficção', exact: true });
         assert.equal(await category.isVisible(), false);
@@ -91,7 +121,14 @@ test('envia MP4 e MKV, reproduz HLS, carrega WebVTT e encerra entregas após ret
         assert.equal(await category.isChecked(), true);
         await picker.locator('summary').click();
         assert.equal(await category.isVisible(), false);
-        const publish = upload.getByRole('button', { name: 'Salvar e Publicar' });
+        const publish = upload.getByRole('button', { name: 'Salvar e Publicar', exact: true });
+        const actions = upload.locator('.editorial-publish-actions button');
+        const boxes = await actions.evaluateAll(buttons => buttons.map(button => {
+            const { x, y } = button.getBoundingClientRect();
+            return { label: button.textContent.trim(), x, y };
+        }));
+        assert.deepEqual(boxes.map(box => box.label), ['Deletar obra', 'Remover publicação', 'Salvar e Publicar']);
+        assert.ok(boxes.every((box, index) => box.y === boxes[0].y && (!index || box.x > boxes[index - 1].x)));
         const cover = upload.locator('[name="image"]');
         await cover.setInputFiles({ name: 'capa-grande.png', mimeType: 'image/png', buffer: Buffer.alloc(1024 ** 2 + 1) });
         await publish.click();
@@ -119,7 +156,12 @@ test('envia MP4 e MKV, reproduz HLS, carrega WebVTT e encerra entregas após ret
                 progress = await (await operator.request.get(endpoint)).json();
             }
             assert.equal(progress.state, 'ready');
-            await operator.reload();
+            await toast.getByText('Obra publicada.', { exact: true }).waitFor({ timeout: 12000 });
+            const box = await toast.boundingBox();
+            assert.ok(box.y < 120 && operator.viewportSize().width - box.x - box.width <= 32);
+            assert.equal(await toast.evaluate(el => globalThis.getComputedStyle(el).position), 'fixed');
+            await toast.getByRole('button', { name: 'Fechar notificação' }).click();
+            await toast.waitFor({ state: 'detached', timeout: 1500 });
         }
 
         const mkvVersion = new URL(operator.url()).searchParams.get('envio');
@@ -157,7 +199,8 @@ test('envia MP4 e MKV, reproduz HLS, carrega WebVTT e encerra entregas após ret
         assert.deepEqual(liveTicket.tracks, []);
         assert.equal((await viewer.request.get(liveTicket.url)).status(), 200);
         const started = globalThis.performance.now();
-        await operator.getByRole('button', { name: 'Retirar publicação' }).click();
+        await operator.getByRole('button', { name: 'Remover publicação' }).click();
+        await toast.getByText('Obra retirada do catálogo.', { exact: true }).waitFor();
         const denied = await viewer.request.get(liveTicket.url);
         const latency = Math.round(globalThis.performance.now() - started);
         assert.equal(denied.status(), 404);
@@ -167,6 +210,26 @@ test('envia MP4 e MKV, reproduz HLS, carrega WebVTT e encerra entregas após ret
         assert.equal((await viewer.request.get('/title/estacao-das-orquideas')).status(), 404);
         assert.equal((await viewer.request.get('/title/relogio-de-papel')).status(), 200);
         console.log(`Retirada local, da ação à primeira negativa observada: ${latency} ms`);
+        await toast.waitFor({ state: 'detached', timeout: 6500 });
+
+        await operator.goto('/admin');
+        await list.getByRole('link', { name: 'Nova obra' }).click();
+        await upload.getByLabel('Título', { exact: true }).fill('Rascunho temporário');
+        await upload.getByLabel('Slug', { exact: true }).fill('rascunho-temporario');
+        await publish.click();
+        await operator.getByText('Ficha salva. Anexe uma capa para publicar.', { exact: true }).waitFor();
+        const remove = operator.getByRole('button', { name: 'Deletar obra', exact: true });
+        await remove.waitFor();
+        const draftUrl = operator.url();
+        await remove.click();
+        const dialog = operator.getByRole('dialog', { name: /Rascunho temporário/ });
+        await dialog.getByRole('button', { name: 'Cancelar' }).click();
+        await dialog.waitFor({ state: 'hidden' });
+        await remove.click();
+        await dialog.getByRole('button', { name: 'Deletar definitivamente' }).click();
+        await operator.waitForURL('**/admin');
+        await toast.getByText('Obra deletada.', { exact: true }).waitFor();
+        assert.equal((await operator.request.get(draftUrl)).status(), 404);
     } finally {
         await browser.close();
     }

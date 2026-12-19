@@ -223,6 +223,101 @@ function initSearch() {
 
 document.querySelector('[data-account-feedback]')?.focus();
 
+const toast = document.querySelector('[data-editorial-toast]');
+if (toast) {
+    let timer;
+    function dismiss() {
+        globalThis.clearTimeout(timer);
+        document.removeEventListener('visibilitychange', scheduleDismissal);
+        toast.classList.add('is-closing');
+        globalThis.setTimeout(() => toast.remove(), 170);
+    }
+    function scheduleDismissal() {
+        globalThis.clearTimeout(timer);
+        if (!document.hidden && !toast.matches(':hover, :focus-within')) {
+            timer = globalThis.setTimeout(dismiss, 4000);
+        }
+    }
+    toast.querySelector('button').addEventListener('click', dismiss);
+    for (const event of ['pointerenter', 'pointerleave', 'focusin', 'focusout']) {
+        toast.addEventListener(event, scheduleDismissal);
+    }
+    document.addEventListener('visibilitychange', scheduleDismissal);
+    globalThis.addEventListener('pagehide', () => {
+        document.removeEventListener('visibilitychange', scheduleDismissal);
+        globalThis.clearTimeout(timer);
+        toast.remove();
+    }, { once: true });
+    scheduleDismissal();
+}
+
+const workSearch = document.querySelector('.editorial-search');
+if (workSearch) {
+    const input = workSearch.querySelector('input');
+    let results = document.getElementById('work-results');
+    const count = document.querySelector('.editorial-count');
+    const summary = document.querySelector('[data-work-summary]');
+    const error = document.querySelector('.editorial-search-error');
+    let displayed = input.defaultValue.trim();
+    let pending;
+    let timer;
+
+    function cancelSearch() {
+        globalThis.clearTimeout(timer);
+        pending?.abort();
+        pending = null;
+        results.removeAttribute('aria-busy');
+        error.hidden = true;
+    }
+
+    async function searchWorks() {
+        const term = input.value.trim();
+        if (term === displayed) return;
+        const url = new globalThis.URL(workSearch.action);
+        if (term) url.searchParams.set('q', term);
+        const request = new globalThis.AbortController();
+        pending = request;
+        results.setAttribute('aria-busy', 'true');
+        try {
+            const response = await globalThis.fetch(url, {
+                signal: request.signal, headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            });
+            if (!response.ok || response.redirected) throw new Error('Pesquisa indisponível');
+            const page = new globalThis.DOMParser().parseFromString(await response.text(), 'text/html');
+            const next = page.getElementById('work-results');
+            if (!next) throw new Error('Resultados indisponíveis');
+            if (request !== pending) return;
+            results.replaceWith(next);
+            results = next;
+            count.textContent = next.dataset.total;
+            summary.textContent = next.dataset.summary;
+            history.replaceState(history.state, '', url);
+            displayed = term;
+        } catch {
+            if (request === pending) error.hidden = false;
+        } finally {
+            if (request === pending) {
+                pending = null;
+                results.removeAttribute('aria-busy');
+            }
+        }
+    }
+
+    function scheduleSearch(event) {
+        cancelSearch();
+        if (!event.isComposing) timer = globalThis.setTimeout(searchWorks, 300);
+    }
+    input.addEventListener('input', scheduleSearch);
+    input.addEventListener('compositionend', scheduleSearch);
+    workSearch.addEventListener('submit', event => {
+        if (!error.hidden) return;
+        event.preventDefault();
+        if (pending) return;
+        globalThis.clearTimeout(timer);
+        void searchWorks();
+    });
+}
+
 const preferences = document.querySelector('[data-account-preferences]');
 if (preferences) {
     const status = preferences.querySelector('[role=status]');
@@ -376,8 +471,8 @@ if (categoryPickers.length > 0) {
 for (const form of document.querySelectorAll('[data-editorial-upload]')) {
     const input = form.querySelector('[data-video-file]');
     const status = form.querySelector('[role=status]');
-    const button = form.querySelector('button[type=submit]');
-    const submitLabel = button.querySelector('span');
+    const actions = form.querySelectorAll('.editorial-publish-actions button');
+    const button = form.querySelector('[data-save-title]');
     const savedWork = form.querySelector('[data-saved-work]');
     const cover = form.querySelector('[name=image]');
     const fields = [...form.querySelectorAll('input, textarea, select')].filter(field => !field.disabled && field.type !== 'hidden');
@@ -400,13 +495,13 @@ for (const form of document.querySelectorAll('[data-editorial-upload]')) {
         const csrf = form.querySelector('[name=_token]').value;
         const body = new globalThis.FormData(form);
         if (file) body.set('video_name', file.name);
-        button.disabled = true;
+        for (const action of actions) action.disabled = true;
         for (const field of fields) field.disabled = true;
         status.textContent = 'Salvando obra…';
         try {
             saved ??= await uploadRequest(form.action, csrf, body);
             if (file && saved.ticketUrl) await transferVideo(saved.ticketUrl, csrf, file, transfer, status);
-            status.textContent = file ? 'Vídeo recebido para processamento.' : saved.message;
+            if (file) status.textContent = 'Vídeo recebido para processamento.';
             location.assign(saved.destination);
         } catch (error) {
             button.disabled = false;
@@ -414,10 +509,11 @@ for (const form of document.querySelectorAll('[data-editorial-upload]')) {
                 if (error.cause === 409) transfer = { offset: 0 };
                 status.textContent = error.cause === 409
                     ? 'O envio foi interrompido. Clique em Continuar envio para reiniciar.' : error.message;
-                submitLabel.textContent = 'Continuar envio';
+                button.querySelector('span').textContent = 'Continuar envio';
                 savedWork.href = saved.destination;
                 savedWork.hidden = false;
             } else {
+                for (const action of actions) action.disabled = false;
                 for (const field of fields) field.disabled = false;
                 status.textContent = error.message;
             }
@@ -437,6 +533,11 @@ function openFichaSection() {
 
 const ficha = document.querySelector('.editorial-ficha');
 if (ficha) {
+    const deletion = ficha.querySelector('#delete-title');
+    if (deletion) {
+        ficha.querySelector('[data-delete-title]').addEventListener('click', () => deletion.showModal());
+        deletion.querySelector('[data-cancel-delete]').addEventListener('click', () => deletion.close());
+    }
     openFichaSection();
     globalThis.addEventListener('hashchange', openFichaSection);
 

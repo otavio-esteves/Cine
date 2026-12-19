@@ -46,6 +46,8 @@ O fluxo simplificado substitui a aprovação de direitos descrita no plano origi
 
 ## Ficha da obra
 
+No card **Obras**, digite parte do título ou slug, inclusive sem acentos. A lista é filtrada ao digitar e inclui rascunhos e obras retiradas. Para buscar imediatamente, pressione Enter ou clique na lupa. Limpe o campo para ver todas as obras. Use **Nova obra** (+) no canto superior direito para criar uma ficha.
+
 Escolha as categorias na ficha, anexe a capa em PNG, JPEG ou WebP de até 768 KiB e o vídeo em MP4 ou MKV. Clique em **Salvar e Publicar**. O PostgreSQL guarda a capa e seu SHA-256. A ficha acompanha o processamento da primeira faixa de vídeo e da primeira faixa de áudio, quando presente, para reprodução em HLS.
 
 Com `compose.vod-large.yaml`, o VOD local aceita até 20 GiB por arquivo em partes de 8 MiB. Defina `CINE_VOD_UPLOAD_MAX_BYTES` para ajustar o limite em bytes. O provedor verifica o espaço livre para guardar o original e gerar a versão de reprodução antes de aceitar o envio.
@@ -54,7 +56,9 @@ O provedor comunica que o vídeo está pronto assim que termina a versão princi
 
 Cada episódio pode ter um agendamento. Um novo pedido para o mesmo episódio substitui o anterior. Troque a capa depois que os agendamentos da série terminarem. Salvar alterações compartilhadas sem publicar invalida os agendamentos anteriores. **Cancelar envio** interrompe o acompanhamento e a publicação da versão no Cine. O provedor pode terminar um trabalho já iniciado. Para recomeçar, anexe o arquivo novamente. Reservas sem pedido de autorização expiram após 24 horas com o reconciliador ativo.
 
-Se o vídeo ainda estiver em processamento, a publicação ocorre automaticamente quando ele estiver pronto e a ficha reunir os requisitos. A rota `/art/{version}` entrega a capa selecionada com `Cache-Control: private, no-store`. **Retirar publicação** bloqueia a obra no catálogo e encerra novas entregas de mídia.
+Se o vídeo ainda estiver em processamento, a publicação ocorre automaticamente quando ele estiver pronto e a ficha reunir os requisitos. A rota `/art/{version}` entrega a capa selecionada com `Cache-Control: private, no-store`. **Remover publicação** bloqueia novas entregas de mídia e preserva a ficha para edição e republicação.
+
+**Deletar obra** exige os papéis de editor e publicador. Ao confirmar, a ficha e os dados associados, incluindo episódios, capas, legendas e agendamentos, são apagados do Cine. A decisão fica no histórico de auditoria e é reaplicada na recuperação de uma cópia anterior. Os arquivos de vídeo permanecem no provedor e seguem a política de retenção dele.
 
 Na ficha, abra **Legendas em português**, confira o episódio e o nome do arquivo e envie o WebVTT de até 256 KiB com a origem. O editor pode substituir a faixa e o publicador pode retirá-la. A retirada é definitiva para essa versão do vídeo. O player renova a autorização da legenda ao ativá-la após uma pausa longa. O Cine armazena as legendas junto com o catálogo e entrega a faixa em `/captions/{version}/pt-BR.vtt` com assinatura temporária. Omita a consulta desse caminho dos logs da borda. A retirada da faixa ou do vídeo bloqueia novas entregas.
 
