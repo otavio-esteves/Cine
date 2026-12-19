@@ -7,11 +7,13 @@
 @endphp
 <form data-editorial-upload data-max-bytes="{{ $maxBytes }}" action="{{ $action }}" method="post" enctype="multipart/form-data" class="editorial-form editorial-file-form">
     @csrf
+    @can('editorial', 'publisher')<input type="hidden" name="publish" value="1">@endcan
     @isset($record)<input type="hidden" name="revision" value="{{ $record->revision }}">@endisset
     <div class="editorial-form-grid editorial-form-grid-two">
         <label>Título <input name="name" required maxlength="255" value="{{ old('name', $record->name ?? '') }}" @readonly($locked)></label>
         <label>Slug <input name="slug" required maxlength="120" pattern="[a-z0-9]+(-[a-z0-9]+)*" value="{{ old('slug', $record->slug ?? '') }}" @readonly($locked)></label>
-        <label class="editorial-field-full">Gênero <input name="categories" maxlength="320" value="{{ old('categories', $categoryText ?? '') }}" @readonly($locked)></label>
+        @include('admin.category-select', ['fieldClass' => 'editorial-field-full'])
+        <label class="editorial-field-full">Sinopse <textarea name="synopsis" maxlength="4000" rows="4">{{ old('synopsis', $record->synopsis ?? '') }}</textarea></label>
         <label class="editorial-field-full">Observações <textarea name="editorial_notes" maxlength="2048" rows="3">{{ old('editorial_notes', $record->editorial_notes ?? '') }}</textarea></label>
         @if ($series && $videoAllowed)
             <label class="editorial-field-full">Episódio <select name="episode_id">
@@ -21,12 +23,12 @@
                 @endforeach
             </select></label>
         @endif
-        <label>Anexar capa <input type="file" name="image" accept="image/png,image/jpeg,image/webp">
+        <label>Anexar capa <input type="file" name="image" accept="image/png,image/jpeg,image/webp" data-max-bytes="{{ \App\Editorial\MediaRegistration::COVER_MAX_KIB * 1024 }}">
             <small>PNG, JPEG ou WebP, até 768 KiB.</small>
         </label>
-        <label>Anexar vídeo <input type="file" data-video-file accept="video/mp4,.mp4" @disabled(!$videoAllowed)>
+        <label>Anexar vídeo <input type="file" data-video-file accept="video/mp4,video/x-matroska,video/matroska,.mp4,.mkv" @disabled(!$videoAllowed)>
             @if ($videoAllowed)
-                <small>MP4, até {{ $videoLimit }}.</small>
+                <small>MP4 ou MKV, até {{ $videoLimit }}.</small>
             @elseif ($vod->enabled())
                 <small><a href="#temporadas">Adicione um episódio</a> para anexar o vídeo.</small>
             @else
@@ -34,7 +36,7 @@
             @endif
         </label>
     </div>
-    <button class="btn primary" type="submit"><span>Salvar ficha</span></button>
+    <button class="btn primary" type="submit"><span>{{ Gate::allows('editorial', 'publisher') ? 'Salvar e Publicar' : 'Salvar alterações' }}</span></button>
     <a data-saved-work hidden>Ver obra salva</a>
     <p role="status"></p>
 </form>

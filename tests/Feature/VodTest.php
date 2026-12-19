@@ -69,6 +69,36 @@ it('recupera retorno perdido consultando o estado atual do provedor', function (
     $this->postJson('/playback/'.$id.'/authorize')->assertNotFound();
 });
 
+it('só expira envios sem confirmação de recebimento e preserva conversões demoradas', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $responses = [
+        '10000000-0000-4000-8000-000000000010' => [['state' => 'waiting'], 200, 'expired'],
+        '10000000-0000-4000-8000-000000000011' => [['state' => 'processing', 'progress' => 81], 200, 'uploading'],
+        '10000000-0000-4000-8000-000000000012' => [['state' => 'processed', 'sha256' => str_repeat('b', 64)], 200, 'ready'],
+        '10000000-0000-4000-8000-000000000013' => [[], 503, 'uploading'],
+        '10000000-0000-4000-8000-000000000014' => [['state' => 'failed'], 200, 'failed'],
+    ];
+    $provider = [];
+    foreach ($responses as $id => [$body, $code]) {
+        DB::table('media_versions')->insert([
+            'id' => $id, 'title_id' => AuditCatalogSeeder::FILM, 'kind' => 'video', 'provider' => 'local',
+            'source_ref' => 'vídeo sintético', 'state' => 'uploading',
+        ]);
+        DB::table('ingestions')->insert([
+            'version_id' => $id, 'state' => 'pending', 'attempts' => 12, 'created_at' => now()->subHours(2),
+            'next_attempt_at' => now()->subSecond(),
+        ]);
+        $provider["vod:8099/internal/status/$id"] = Http::response($body, $code);
+    }
+
+    Http::fake($provider);
+    app(Reconcile::class)->run(app(VodGateway::class));
+
+    foreach ($responses as $id => [, , $state]) {
+        $this->assertDatabaseHas('media_versions', ['id' => $id, 'state' => $state]);
+    }
+});
+
 it('usa o gateway HTTPS em produção e exclui versões do provedor sintético', function () {
     $this->seed(AuditCatalogSeeder::class);
     $this->app->instance('env', 'production');

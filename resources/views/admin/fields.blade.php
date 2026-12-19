@@ -11,10 +11,7 @@
             <option value="{{ $rating }}" @selected(old('classification', $record->classification ?? '') === $rating)>{{ $rating }}</option>
         @endforeach
     </select></label>
-    <label class="editorial-field-full">Sinopse <textarea name="synopsis" maxlength="4000" rows="4">{{ old('synopsis', $record->synopsis ?? '') }}</textarea></label>
-    <label class="editorial-field-wide">Categorias <input name="categories" maxlength="320" value="{{ old('categories', $categoryText ?? '') }}">
-        <small>Até oito categorias, separadas por vírgulas.</small>
-    </label>
+    @include('admin.category-select', ['fieldClass' => 'editorial-field-wide'])
     <label class="editorial-field-wide">Texto alternativo da arte <input name="art_alt" maxlength="255" value="{{ old('art_alt', $record->art_alt ?? '') }}"></label>
     <label class="editorial-field-full">Créditos (opcional) <textarea name="credits_text" maxlength="5000" rows="3" placeholder="Telecine">{{ old('credits_text', $creditText ?? '') }}</textarea>
         <small>Um por linha. Use apenas o nome, como Telecine, ou inclua a função, como Ana Silva | Direção.</small>

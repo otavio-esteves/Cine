@@ -74,6 +74,13 @@ main:focus, #hero-heading:focus, #title-heading:focus, #browse-title:focus { out
 .profile-avatar-raposa, .profile-avatar-robo { --avatar-x: 50%; }
 .profile-avatar-pinguim, .profile-avatar-gato { --avatar-x: 100%; }
 .profile-avatar-sapo, .profile-avatar-robo, .profile-avatar-gato { --avatar-y: 100%; }
+.profile-avatar-axolote { background: url('../images/profile-avatar-axolote.jpg') center / cover no-repeat; }
+.profile-avatar-astronauta { background: url('../images/profile-avatar-astronauta.jpg') center / cover no-repeat; }
+.profile-avatar-jardineira { background: url('../images/profile-avatar-jardineira.jpg') center / cover no-repeat; }
+.profile-avatar-samambaia { background: url('../images/profile-avatar-samambaia.jpg') center / cover no-repeat; }
+.profile-avatar-gatuno { background: url('../images/profile-avatar-gatuno.jpg') center / cover no-repeat; }
+.profile-avatar-montanhista { background: url('../images/profile-avatar-montanhista.jpg') center / cover no-repeat; }
+.profile-avatar-partitura { background: url('../images/profile-avatar-partitura.jpg') center / cover no-repeat; }
 .header-tools .header-sign-in, .mobile-nav .header-sign-in { background: var(--accent); color: #041018; font-weight: 750; text-shadow: none; }
 .header-tools .header-sign-in:hover, .mobile-nav .header-sign-in:hover { background: #85ceff; color: #041018; }
 .mobile-nav { display: none; }
@@ -189,12 +196,14 @@ main:focus, #hero-heading:focus, #title-heading:focus, #browse-title:focus { out
 .filter-options-list::-webkit-scrollbar { width: 8px; }
 .filter-options-list::-webkit-scrollbar-track { background: transparent; }
 .filter-options-list::-webkit-scrollbar-button { display: none; }
-.filter-options a { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 32px; padding: 5px 8px; border: 0; border-radius: 7px; background: transparent; text-align: left; color: var(--text); font-size: 12px; }
-.filter-options a:hover, .filter-options a:focus-visible { background: #ffffff14; }
-.filter-options a:focus-visible { outline-offset: -2px; }
-.filter-options a[aria-current=true] { background: #49b5ff1a; color: var(--accent); }
-.filter-options a > .ico { width: 13px; height: 13px; visibility: hidden; }
-.filter-options a[aria-current=true] > .ico { visibility: visible; }
+.filter-options :is(a, .filter-choice) { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 32px; padding: 5px 8px; border: 0; border-radius: 7px; background: transparent; text-align: left; color: var(--text); font-size: 12px; }
+.filter-options a:hover, .filter-options a:focus-visible, .filter-choice:has(input:enabled):hover, .filter-choice:has(input:focus-visible) { background: #ffffff14; }
+.filter-options a:focus-visible, .filter-choice:has(input:focus-visible) { outline-offset: -2px; }
+.filter-choice:has(input:focus-visible) { outline: 2px solid var(--accent); }
+.filter-choice:has(input:enabled) { cursor: pointer; }
+.filter-options :is(a[aria-current=true], .filter-choice:has(input:checked)) { background: #49b5ff1a; color: var(--accent); }
+.filter-options :is(a, .filter-choice) > .ico { width: 13px; height: 13px; visibility: hidden; }
+.filter-options :is(a[aria-current=true], .filter-choice:has(input:checked)) > .ico { visibility: visible; }
 .filter-option-label { display: inline-flex; align-items: center; gap: 8px; }
 .filter-option-label .genre-icon { width: 16px; height: 16px; color: var(--accent); }
 .empty { display: grid; gap: 12px; justify-items: center; padding: 44px 18px; border: 1px solid var(--line); border-radius: 13px; background: var(--panel); text-align: center; color: var(--muted); }

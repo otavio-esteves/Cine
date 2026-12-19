@@ -18,6 +18,7 @@ function init(player) {
     const seek = player.querySelector('[data-player-seek]');
     const time = player.querySelector('[data-player-time]');
     const mute = player.querySelector('[data-player-mute]');
+    const unmute = player.querySelector('[data-player-unmute]');
     const volume = player.querySelector('[data-player-volume]');
     const captions = player.querySelector('[data-player-captions]');
     const fullscreen = player.querySelector('[data-player-fullscreen]');
@@ -36,6 +37,8 @@ function init(player) {
     let renewalTimer;
     let lastRenewPosition = null;
     let selectedQuality = '-1';
+    let nativeSource;
+    let lastVolume = video.volume || 1;
 
     function showQualities(levels) {
         for (const [index, level] of levels.entries()) {
@@ -58,12 +61,19 @@ function init(player) {
         }));
     }
 
+    function applyNativeQuality() {
+        const { url, levels } = nativeSource;
+        video.src = levels[Number(selectedQuality)]?.url ?? url;
+        if (resume !== null) video.currentTime = resume;
+    }
+
     function cleanup() {
         sourceReady = false;
         globalThis.clearTimeout(renewalTimer);
         request?.abort();
         engine?.destroy();
         engine = undefined;
+        nativeSource = undefined;
         video.pause();
         video.removeAttribute('src');
         video.querySelectorAll('track').forEach(track => track.remove());
@@ -75,6 +85,9 @@ function init(player) {
 
     function fail() {
         cleanup();
+        chrome.hidden = true;
+        if (!unmute.hidden) video.muted = false;
+        unmute.hidden = true;
         status.textContent = 'A reprodução está indisponível. Tente novamente ou volte ao catálogo.';
         button.hidden = false;
         startLabel.textContent = 'Tentar novamente';
@@ -96,11 +109,35 @@ function init(player) {
         writeLocal('viewing', stored);
     }
 
-    async function load(play) {
+    async function beginPlayback(attempt, allowMuted = false) {
+        let error = await video.play().catch(reason => reason);
+        if (attempt.signal.aborted) return;
+        if (error?.name === 'NotAllowedError' && allowMuted && !video.muted) {
+            video.muted = true;
+            error = await video.play().catch(reason => reason);
+            if (attempt.signal.aborted) return;
+            if (error) video.muted = false;
+            else unmute.hidden = !video.muted;
+        }
+        if (error?.name === 'NotAllowedError') {
+            playWanted = false;
+            status.textContent = '';
+            startLabel.textContent = 'Reproduzir';
+            button.hidden = false;
+        } else if (error && error.name !== 'AbortError') {
+            recover();
+        } else if (!error) {
+            status.textContent = '';
+            button.hidden = true;
+        }
+    }
+
+    async function load(play, allowMuted = false) {
         cleanup();
         playWanted = play;
         button.disabled = true;
-        status.textContent = 'Verificando disponibilidade…';
+        button.hidden = true;
+        status.textContent = 'Preparando reprodução…';
         const attempt = new globalThis.AbortController();
         request = attempt;
         try {
@@ -126,8 +163,10 @@ function init(player) {
             if (video.canPlayType('application/vnd.apple.mpegurl')) {
                 const levels = await nativeQualities(url, attempt.signal);
                 if (attempt.signal.aborted) return;
+                nativeSource = { url, levels };
                 showQualities(levels);
-                video.src = levels[Number(selectedQuality)]?.url ?? url;
+                video.preload = 'metadata';
+                applyNativeQuality();
             } else {
                 const { default: Hls } = await import('hls.js');
                 if (attempt.signal.aborted) return;
@@ -146,13 +185,9 @@ function init(player) {
             }
             sourceReady = true;
             captions.hidden = video.textTracks.length === 0;
-            status.textContent = '';
-            button.hidden = true;
             chrome.hidden = false;
-            video.controls = false;
-            if (play) await video.play().catch(() => {
-                if (!attempt.signal.aborted) status.textContent = 'Pressione reproduzir no player.';
-            });
+            if (play) await beginPlayback(attempt, allowMuted);
+            else status.textContent = '';
         } catch (error) {
             if (!attempt.signal.aborted && error.name !== 'AbortError') fail();
         } finally {
@@ -180,15 +215,22 @@ function init(player) {
         }, Math.max(0, expires - Date.now()));
     }
 
-    const start = () => { lastRenewPosition = null; void load(true); };
-    button.addEventListener('click', start);
+    const start = () => { lastRenewPosition = null; void load(true, true); };
     quality.addEventListener('change', () => {
+        if (!sourceReady || selectedQuality === quality.value) return;
         selectedQuality = quality.value;
-        if (engine) engine.currentLevel = Number(selectedQuality);
-        else if (sourceReady) {
-            resume = video.currentTime;
+        if (Date.now() >= expires) {
+            resume ??= video.currentTime;
             lastRenewPosition = null;
-            void load(!video.paused);
+            void load(playWanted, true);
+        } else if (engine) {
+            const level = Number(selectedQuality);
+            if (level === -1 || level === engine.currentLevel) engine.loadLevel = level;
+            else engine.nextLevel = level;
+        } else {
+            resume ??= video.currentTime;
+            applyNativeQuality();
+            if (playWanted) void beginPlayback(request, true);
         }
     });
     const playPause = () => {
@@ -198,10 +240,25 @@ function init(player) {
                 if (sourceReady) recover(); else start();
                 return;
             }
-            void video.play().catch(recover);
+            void beginPlayback(request);
         } else video.pause();
     };
-    const changeMute = () => { video.muted = !video.muted; };
+    button.addEventListener('click', () => { if (sourceReady) playPause(); else start(); });
+    const syncVolume = () => {
+        if (video.volume > 0) lastVolume = video.volume;
+        const level = video.muted ? 0 : video.volume;
+        mute.setAttribute('aria-pressed', String(level === 0));
+        mute.setAttribute('aria-label', level === 0 ? 'Ativar som' : 'Silenciar');
+        volume.value = String(level);
+        volume.style.setProperty('--fill', `${Math.round(level * 100)}%`);
+        if (!video.muted) unmute.hidden = true;
+    };
+    const changeMute = () => {
+        if (video.volume === 0) {
+            video.volume = lastVolume;
+            video.muted = false;
+        } else video.muted = !video.muted;
+    };
     const changeCaptions = () => {
         if (!video.textTracks.length) return;
         const enabled = Array.from(video.textTracks).some(track => track.mode === 'showing');
@@ -212,16 +269,20 @@ function init(player) {
         else if (player.requestFullscreen) void player.requestFullscreen().catch(() => {});
         else video.webkitEnterFullscreen?.();
     };
-    const targetTime = value => {
-        if (Number.isFinite(video.duration)) video.currentTime = Math.max(0, Math.min(video.duration, value));
-    };
     const clock = value => `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, '0')}`;
     const syncTime = () => {
         const duration = Number.isFinite(video.duration) ? video.duration : 0;
+        const position = Math.min(video.currentTime, duration);
         seek.max = String(duration);
         seek.disabled = duration <= 0;
-        seek.value = String(video.currentTime);
-        time.textContent = `${clock(video.currentTime)}${duration ? ' / ' + clock(duration) : ''}`;
+        seek.value = String(position);
+        seek.style.setProperty('--fill', duration > 0 ? `${(position / duration * 100).toFixed(3)}%` : '0%');
+        time.textContent = `${clock(position)}${duration ? ' / ' + clock(duration) : ''}`;
+    };
+    const targetTime = value => {
+        if (!Number.isFinite(video.duration)) return;
+        video.currentTime = Math.max(0, Math.min(video.duration, value));
+        syncTime();
     };
     const syncPlay = () => toggle.setAttribute('aria-label', video.paused ? 'Reproduzir' : 'Pausar');
     toggle.addEventListener('click', playPause);
@@ -235,18 +296,23 @@ function init(player) {
     video.addEventListener('waiting', renewIfStillBuffering);
     video.addEventListener('stalled', renewIfStillBuffering);
     mute.addEventListener('click', changeMute);
-    volume.addEventListener('input', () => { video.volume = Number(volume.value); video.muted = false; });
-    video.addEventListener('volumechange', () => {
-        const silent = video.muted || video.volume === 0;
-        mute.setAttribute('aria-pressed', String(silent));
-        mute.setAttribute('aria-label', silent ? 'Ativar som' : 'Silenciar');
-        volume.value = String(video.muted ? 0 : video.volume);
+    unmute.addEventListener('click', () => {
+        video.muted = false;
+        if (video.paused) playPause();
     });
+    volume.addEventListener('input', () => {
+        video.volume = Number(volume.value);
+        video.muted = false;
+        syncVolume();
+    });
+    video.addEventListener('volumechange', syncVolume);
+    syncVolume();
     captions.addEventListener('click', changeCaptions);
     fullscreen.hidden = !player.requestFullscreen && !video.webkitEnterFullscreen;
     fullscreen.addEventListener('click', changeFullscreen);
     document.addEventListener('fullscreenchange', () => fullscreen.setAttribute('aria-label', document.fullscreenElement ? 'Sair da tela cheia' : 'Tela cheia'));
     seek.addEventListener('input', () => targetTime(Number(seek.value)));
+    video.addEventListener('durationchange', syncTime);
     const rate = player.querySelector('[data-player-rate]');
     rate.addEventListener('change', () => { video.playbackRate = Number(rate.value); });
     for (const offset of player.querySelectorAll('[data-seek-offset]')) {
@@ -267,7 +333,7 @@ function init(player) {
             && (progress.version === version || (!progress.version && Math.abs(progress.duration - video.duration) <= 1))) {
             resume = progress.time;
         }
-        if (resume !== null && resume >= 0 && resume < video.duration - 0.5) video.currentTime = resume;
+        if (resume !== null && resume >= 0 && resume < video.duration - 0.5 && video.currentTime !== resume) video.currentTime = resume;
         resume = null;
         video.playbackRate = Number(rate.value);
         syncTime();
@@ -290,6 +356,8 @@ function init(player) {
     video.addEventListener('ended', () => persist(true));
     video.addEventListener('error', () => { if (!engine) recover(); });
     globalThis.addEventListener('pagehide', () => { persist(video.ended); cleanup(); });
+    globalThis.addEventListener('pageshow', event => { if (event.persisted) start(); });
+    start();
 }
 
 if (root) init(root);

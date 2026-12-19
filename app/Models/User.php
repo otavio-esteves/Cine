@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Contracts\Session\Session;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Support\Carbon;
 use Laravel\Fortify\TwoFactorAuthenticatable;
@@ -32,6 +33,13 @@ final class User extends Authenticatable
         'sapo' => 'Sapo',
         'robo' => 'Robô',
         'gato' => 'Gato',
+        'axolote' => 'Axolote',
+        'astronauta' => 'Astronauta',
+        'jardineira' => 'Jardineira',
+        'samambaia' => 'Samambaia',
+        'gatuno' => 'Gatuno',
+        'montanhista' => 'Montanhista',
+        'partitura' => 'Partitura',
     ];
 
     protected $fillable = ['name', 'email', 'password', 'avatar', 'roles', 'active', 'session_version'];
@@ -54,5 +62,12 @@ final class User extends Authenticatable
     public function hasConfirmedSecondFactor(): bool
     {
         return $this->hasEnabledTwoFactorAuthentication() || $this->email_code_confirmed_at !== null;
+    }
+
+    public function hasVerifiedSecondFactorSession(Session $session): bool
+    {
+        return $this->hasConfirmedSecondFactor()
+            && $session->get('identity.version') === $this->session_version
+            && $session->get('identity.mfa') === [$this->id, $this->session_version];
     }
 }

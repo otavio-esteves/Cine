@@ -1,5 +1,5 @@
 <div class="editorial-ficha-controls">
-    <details class="editorial-disclosure" id="metadados" @if ($errors->hasAny(['year', 'duration_seconds', 'art_alt', 'credits_text'])) open @endif>
+    <details class="editorial-disclosure" id="metadados" @if ($errors->hasAny(['year', 'duration_seconds', 'art_alt', 'credits_text', 'categories', 'categories.*'])) open @endif>
         <summary>Metadados da obra <x-icon name="down" class="editorial-disclosure-arrow" /></summary>
         @if ((!$record->published_at || $record->withdrawn_at) && Gate::allows('editorial', 'editor'))
             <form method="post" action="{{ $base }}" class="editorial-form">
@@ -15,7 +15,6 @@
                     @if ($record->year)<div><dt>Ano</dt><dd>{{ $record->year }}</dd></div>@endif
                     @if ($record->classification)<div><dt>Classificação</dt><dd>{{ $record->classification }}</dd></div>@endif
                     @if ($record->duration_seconds)<div><dt>Duração</dt><dd>{{ $record->duration_seconds }} s</dd></div>@endif
-                    @if ($record->synopsis !== '')<div><dt>Sinopse</dt><dd>{{ $record->synopsis }}</dd></div>@endif
                     @if ($record->art_alt !== '')<div><dt>Texto alternativo da arte</dt><dd>{{ $record->art_alt }}</dd></div>@endif
                     @if ($creditText !== '')<div><dt>Créditos</dt><dd class="editorial-multiline">{{ $creditText }}</dd></div>@endif
                 </dl>

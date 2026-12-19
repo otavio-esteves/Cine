@@ -10,6 +10,7 @@ services:
       CINE_AUDIT_PASSWORD: ${CINE_AUDIT_PASSWORD:?Senha efêmera da auditoria}
   scheduler:
     environment: *vod-environment
+    networks: [front, data]
   web:
     volumes:
       - ./docker/nginx/vod-audit.conf:/etc/nginx/cine-local/vod.conf:ro

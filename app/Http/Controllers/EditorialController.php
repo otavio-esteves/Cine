@@ -21,6 +21,8 @@ use Illuminate\Validation\ValidationException;
 
 final class EditorialController
 {
+    private const SYNOPSIS_RULES = 'nullable|string|max:4000';
+
     private const TITLE_MESSAGES = [
         'name.required' => 'Informe o título da obra.',
         'slug.required' => 'Informe o slug da obra.',
@@ -38,10 +40,11 @@ final class EditorialController
 
     public function show(Request $request, VodGateway $vod, Publication $publication, ?string $title = null): View|RedirectResponse
     {
+        $categoryOptions = DB::table('categories')->orderBy('name')->get(['id', 'name', 'slug']);
         if ($title === null) {
             Gate::authorize('editorial', 'editor');
 
-            return view('admin.title', compact('vod'));
+            return view('admin.title', compact('vod', 'categoryOptions'));
         }
         if ($request->routeIs('admin.upload')) {
             Gate::authorize('editorial', 'editor');
@@ -57,16 +60,21 @@ final class EditorialController
                 ->where('seasons.title_id', $title)->orderBy('seasons.number')->orderBy('episodes.number')
                 ->get(['episodes.*', 'seasons.number as season_number'])
             : collect();
-        $categoryText = $this->categoryText($title);
+        $categoryIds = DB::table('category_title')->where('title_id', $title)->pluck('category_id')->all();
+        $categoryText = $categoryOptions->whereIn('id', $categoryIds)->pluck('name')->implode(', ');
         $versions = DB::table('media_versions')->where('title_id', $title)->orWhereIn('episode_id', $episodes->pluck('id'))
             ->orderByRaw('created_at DESC NULLS LAST')->orderBy('id')->get();
         $attachmentId = $request->query('envio');
         $attachment = is_string($attachmentId) ? $versions->firstWhere('id', $attachmentId) : null;
         $latestVideo = $record->type === 'film' ? $versions->firstWhere('kind', 'video') : null;
         $publicationOptions = Gate::allows('editorial', 'publisher') ? $publication->options($record) : null;
+        $pendingPublication = DB::table('pending_publications')->where('title_id', $title)->where('title_revision', $record->revision)->first();
+        if ($pendingPublication !== null) {
+            $latestVideo = $versions->firstWhere('id', $pendingPublication->video_id) ?? $latestVideo;
+        }
         $creditText = $this->creditText($record->credits);
 
-        return view('admin.title', compact('record', 'seasons', 'episodes', 'versions', 'vod', 'categoryText', 'creditText', 'attachment', 'latestVideo', 'publicationOptions'));
+        return view('admin.title', compact('record', 'seasons', 'episodes', 'versions', 'vod', 'categoryOptions', 'categoryIds', 'categoryText', 'creditText', 'attachment', 'latestVideo', 'publicationOptions', 'pendingPublication'));
     }
 
     public function saveUpload(Request $request, Publication $publication, MediaRegistration $registration, VodGateway $vod, ?string $title = null): JsonResponse|RedirectResponse
@@ -75,18 +83,24 @@ final class EditorialController
         $data = $request->validate([
             'name' => 'required|string|max:255', 'slug' => $this->slugRules($title),
             'revision' => $title === null ? 'prohibited' : 'required|integer|min:1',
+            'synopsis' => self::SYNOPSIS_RULES,
             'editorial_notes' => 'nullable|string|max:2048', 'image' => 'nullable|'.MediaRegistration::COVER_RULES,
-            'video_name' => ['nullable', 'string', 'max:255', 'regex:/\.mp4$/iD'], 'episode_id' => 'nullable|uuid',
+            'video_name' => ['nullable', 'string', 'max:255', 'regex:/\.(mp4|mkv)$/iD'], 'episode_id' => 'nullable|uuid',
+            'publish' => 'sometimes|boolean',
         ], self::TITLE_MESSAGES + [
-            'video_name.regex' => 'Escolha um vídeo no formato MP4.',
+            'video_name.regex' => 'Escolha um vídeo no formato MP4 ou MKV.',
             'image.uploaded' => 'Envie uma capa de até 768 KiB.',
             'image.max' => 'Envie uma capa de até 768 KiB.',
             'image.dimensions' => 'A capa deve ter até 4096 pixels de largura e de altura.',
         ]);
+        $publish = $request->boolean('publish');
+        if ($publish) {
+            Gate::authorize('editorial', 'publisher');
+        }
         abort_if(isset($data['video_name']) && ! $vod->enabled(), 503, 'O provedor de vídeo está indisponível.');
         $id = $title ?? Str::uuid()->toString();
         $episode = $data['episode_id'] ?? null;
-        $version = DB::transaction(function () use ($request, $publication, $registration, $vod, $title, $data, $actor, $id, $episode): ?string {
+        [$version, $message] = DB::transaction(function () use ($request, $publication, $registration, $vod, $title, $data, $actor, $id, $episode, $publish): array {
             $record = $title === null ? null : $publication->lockTitle($id);
             if ($record !== null) {
                 abort_unless($record->revision === (int) $data['revision'], 409, 'A obra foi alterada. Abra o envio novamente.');
@@ -100,6 +114,9 @@ final class EditorialController
             }
 
             $metadata = ['editorial_notes' => $data['editorial_notes'] ?? null, 'updated_at' => now()];
+            if (array_key_exists('synopsis', $data)) {
+                $metadata['synopsis'] = $data['synopsis'] ?? '';
+            }
             $editable = $record?->published_at === null || $record->withdrawn_at !== null;
             if ($editable) {
                 $metadata += ['name' => $data['name'], 'slug' => $data['slug'], 'search_name' => Catalog::normalize($data['name'])];
@@ -118,17 +135,22 @@ final class EditorialController
             $coverId = isset($data['image']) ? $registration->register($id, $actor, 'art', 'art', $data['image']->getClientOriginalName(), $data['image']) : null;
             $videoId = isset($data['video_name']) ? $registration->register($id, $actor, 'video', $vod->provider(), $data['video_name'], episode: $episode) : null;
 
-            return $videoId ?? $coverId;
+            $message = $publish
+                ? $publication->publishSaved($actor, (int) $request->session()->get('identity.version'), $id, $videoId, $episode)
+                : 'Ficha salva.';
+
+            return [$videoId ?? $coverId, $message];
         });
 
         $destination = route('admin.title', array_filter(['title' => $id, 'episode' => $episode, 'envio' => $version]));
-        if ($version === null) {
-            $request->session()->flash('status', 'Ficha salva.');
+        if ($publish || $version === null) {
+            $request->session()->flash('status', $message);
         }
         if ($request->expectsJson()) {
             return response()->json([
                 'destination' => $destination,
                 'ticketUrl' => isset($data['video_name']) ? route('admin.video.ticket', ['title' => $id, 'version' => $version]) : null,
+                'message' => $message,
             ]);
         }
 
@@ -211,6 +233,9 @@ final class EditorialController
             if (! $visible) {
                 DB::table('episodes')->where('season_id', $season)->whereNotNull('published_at')->whereNull('withdrawn_at')
                     ->update(['withdrawn_at' => now(), 'revision' => DB::raw('revision + 1')]);
+                DB::table('pending_publications')->where('title_id', $title)->whereIn('video_id', DB::table('media_versions')
+                    ->join('episodes', 'episodes.id', '=', 'media_versions.episode_id')->where('episodes.season_id', $season)
+                    ->select('media_versions.id'))->delete();
             }
             Audit::record($actor, $visible ? 'season.published' : 'season.withdrawn', $season);
         });
@@ -224,7 +249,7 @@ final class EditorialController
         $data = $request->validate([
             'season_id' => 'required|integer|min:1', 'name' => 'required|string|max:255',
             'number' => 'required|integer|between:1,999', 'duration_seconds' => 'required|integer|between:1,86400',
-            'synopsis' => 'nullable|string|max:4000',
+            'synopsis' => self::SYNOPSIS_RULES,
         ]);
         $data['synopsis'] ??= '';
         DB::transaction(function () use ($publication, $title, $data, $actor): void {
@@ -265,7 +290,7 @@ final class EditorialController
         return redirect()->to(route('admin.title', $title).'#publicacao')->with('status', 'Obra retirada do catálogo.');
     }
 
-    /** @return array{array<string, mixed>, list<string>} */
+    /** @return array{array<string, mixed>, list<int>} */
     private function titleMetadata(Request $request, ?string $id = null): array
     {
         try {
@@ -283,7 +308,7 @@ final class EditorialController
         $data = $request->validate([
             'name' => 'required|string|max:255', 'slug' => $this->slugRules($id),
             'type' => 'required|in:film,series', 'year' => 'required|integer|between:1880,2100',
-            'synopsis' => 'nullable|string|max:4000', 'duration_seconds' => 'nullable|integer|between:1,86400',
+            'synopsis' => self::SYNOPSIS_RULES, 'duration_seconds' => 'nullable|integer|between:1,86400',
             'art_alt' => 'nullable|string|max:255', 'classification' => 'nullable|in:L,10,12,14,16,18',
             'credits_text' => 'nullable|string|max:5000',
         ], self::TITLE_MESSAGES + [
@@ -307,7 +332,9 @@ final class EditorialController
         }
         unset($data['credits_text']);
         $data['credits'] = json_encode($credits, JSON_THROW_ON_ERROR);
-        $data['synopsis'] ??= '';
+        if (array_key_exists('synopsis', $data)) {
+            $data['synopsis'] ??= '';
+        }
         $data['art_alt'] ??= '';
         $data['search_name'] = Catalog::normalize($data['name']);
         $data['updated_at'] = now();
@@ -335,36 +362,27 @@ final class EditorialController
         return $user->id;
     }
 
-    /** @return list<string> */
+    /** @return list<int> */
     private function categories(Request $request): array
     {
-        $data = $request->validate(['categories' => 'nullable|string|max:320']);
-        $items = array_values(array_filter(array_map(trim(...), explode(',', $data['categories'] ?? ''))));
-        if (count($items) > 8) {
-            throw ValidationException::withMessages(['categories' => 'Informe até oito categorias separadas por vírgulas.']);
-        }
+        $data = $request->validate([
+            'categories' => 'sometimes|array|list|max:8',
+            'categories.*' => 'bail|required|integer|distinct|exists:categories,id',
+        ], [
+            'categories.array' => 'Escolha as categorias da lista.',
+            'categories.max' => 'Selecione até oito categorias.',
+            'categories.*.exists' => 'Escolha as categorias da lista.',
+        ]);
 
-        return $items;
+        return array_map(intval(...), $data['categories'] ?? []);
     }
 
-    private function categoryText(string $title): string
-    {
-        return DB::table('categories')->join('category_title', 'categories.id', '=', 'category_title.category_id')
-            ->where('category_title.title_id', $title)->orderBy('categories.name')->pluck('categories.name')->implode(', ');
-    }
-
-    /** @param list<string> $categories */
+    /** @param list<int> $categories */
     private function assignCategories(string $id, array $categories): void
     {
         DB::table('category_title')->where('title_id', $id)->delete();
-        foreach ($categories as $name) {
-            $slug = Str::slug($name);
-            if ($slug !== '') {
-                DB::table('categories')->insertOrIgnore(['slug' => $slug, 'name' => $name]);
-                DB::table('category_title')->insertOrIgnore([
-                    'title_id' => $id, 'category_id' => DB::table('categories')->where('slug', $slug)->value('id'),
-                ]);
-            }
-        }
+        DB::table('category_title')->insert(array_map(
+            fn (int $category): array => ['title_id' => $id, 'category_id' => $category], $categories,
+        ));
     }
 }

@@ -86,6 +86,7 @@ Route::prefix('admin')->middleware(['auth', ActiveAccount::class])->group(functi
         Route::post('/titles/{title}/withdraw', [EditorialController::class, 'withdraw'])->whereUuid('title');
         Route::post('/titles/{title}/media', [MediaController::class, 'store'])->whereUuid('title');
         Route::get('/titles/{title}/media/{version}/cover', [MediaController::class, 'previewCover'])->whereUuid(['title', 'version'])->name('admin.cover.preview');
+        Route::get('/titles/{title}/media/{version}/progress', [VodController::class, 'progress'])->whereUuid(['title', 'version'])->name('admin.video.progress');
         Route::prefix('/titles/{title}/media/{version}/captions')->group(function (): void {
             Route::post('/', [CaptionController::class, 'store'])->whereUuid(['title', 'version']);
             Route::post('/withdraw', [CaptionController::class, 'withdraw'])->whereUuid(['title', 'version']);

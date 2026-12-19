@@ -3,11 +3,14 @@
 use App\Mail\EmailChangeNotice;
 use App\Mail\SignInCode;
 use App\Models\User;
+use App\Vod\Reconcile;
+use App\Vod\VodGateway;
 use Database\Seeders\AuditCatalogSeeder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
@@ -203,9 +206,14 @@ it('salva um avatar do catálogo somente para a conta autenticada e oferece a in
 
     $this->post('/conta/avatar', ['avatar' => 'https://example.invalid/avatar.jpg'])->assertSessionHasErrors('avatar');
     expect($user->fresh()->avatar)->toBe('capivara');
+
+    $this->post('/conta/avatar', ['avatar' => 'astronauta'])->assertRedirect('/conta/perfil');
+    expect($user->fresh()->avatar)->toBe('astronauta');
+    $this->get('/conta')->assertOk()->assertSee('profile-avatar-astronauta');
+
     $this->post('/conta/avatar', ['avatar' => 'initials'])->assertRedirect('/conta/perfil');
     expect($user->fresh()->avatar)->toBeNull();
-    $this->get('/conta')->assertOk()->assertDontSee('profile-avatar-capivara');
+    $this->get('/conta')->assertOk()->assertDontSee('profile-avatar-astronauta');
 });
 
 it('altera o perfil, confirma a senha e invalida as outras sessões mantendo o segundo fator atual', function () {
@@ -282,12 +290,15 @@ it('mantém os dados do rascunho no formulário ao rejeitar créditos, categoria
         ->assertRedirect(route('admin.new-title'))->assertSessionHasErrors('credits_text');
     $this->post('/admin/titles', $draft + ['categories' => 'Um, Dois, Três, Quatro, Cinco, Seis, Sete, Oito, Nove'])
         ->assertRedirect(route('admin.new-title'))->assertSessionHasErrors('categories');
+    $this->post('/admin/titles', $draft + ['categories' => [PHP_INT_MAX]])
+        ->assertRedirect(route('admin.new-title'))->assertSessionHasErrors('categories.0');
     $this->post('/admin/titles', array_replace($draft, ['slug' => 'Slug inválido']))
         ->assertRedirect(route('admin.new-title'))->assertSessionHasErrors('slug');
     $this->assertDatabaseMissing('titles', ['slug' => $draft['slug']]);
 
     $credits = "Telecine\nAna Silva | Direção\n\nDistribuidora | | /licencas";
-    $this->post('/admin/titles', $draft + ['credits_text' => $credits, 'categories' => 'Drama'])
+    $drama = DB::table('categories')->where('slug', 'drama')->value('id');
+    $this->post('/admin/titles', $draft + ['credits_text' => $credits, 'categories' => [$drama]])
         ->assertRedirect();
     $saved = DB::table('titles')->where('slug', $draft['slug'])->first();
     expect($saved->published_at)->toBeNull()
@@ -296,7 +307,9 @@ it('mantém os dados do rascunho no formulário ao rejeitar créditos, categoria
             ['name' => 'Ana Silva', 'role' => 'Direção', 'url' => null],
             ['name' => 'Distribuidora', 'role' => null, 'url' => '/licencas'],
         ]);
-    $this->get(route('admin.title', $saved->id))->assertOk()->assertSee("Telecine\nAna Silva | Direção\nDistribuidora |  | /licencas");
+    $this->assertDatabaseHas('category_title', ['title_id' => $saved->id, 'category_id' => $drama]);
+    $this->get(route('admin.title', $saved->id))->assertOk()->assertSee("Telecine\nAna Silva | Direção\nDistribuidora |  | /licencas")
+        ->assertSee('data-category-picker', false)->assertSee('name="categories[]" value="'.$drama.'" checked', false);
     $this->post('/admin/titles', $draft)->assertRedirect(route('admin.new-title'))
         ->assertSessionHasErrors(['slug' => 'Esse slug já está em uso. Escolha outro para a obra.']);
     $this->post("/admin/titles/{$saved->id}", $draft + ['revision' => 1, 'credits_text' => '| Roteiro'])
@@ -336,41 +349,102 @@ it('registra upload de filme e de episódio com as permissões editoriais e a en
         expect(DB::table('ingestions')->where('version_id', $version->id)->exists())->toBeTrue();
     }
 
-    config(['cine.vod_upload_max_bytes' => 2 * 1024 ** 3]);
-    $this->get(route('admin.title', ['title' => $series, 'episode' => $episode]))->assertOk()->assertSee('2,0 GiB');
+    config(['cine.vod_upload_max_bytes' => 20 * 1024 ** 3]);
+    DB::table('ingestions')->where('version_id', $version->id)->update(['attempts' => 12]);
+    $this->get(route('admin.title', ['title' => $series, 'episode' => $episode]))->assertOk()->assertSee('20,0 GiB');
     $this->postJson("/admin/titles/$series/media/{$version->id}/upload")->assertOk()
-        ->assertJsonPath('maxBytes', 2 * 1024 ** 3)->assertJsonPath('chunkBytes', 8 * 1024 * 1024);
+        ->assertJsonPath('maxBytes', 20 * 1024 ** 3)->assertJsonPath('chunkBytes', 8 * 1024 * 1024);
+    $this->assertDatabaseHas('ingestions', ['version_id' => $version->id, 'attempts' => 0]);
 });
 
 it('salva os dados, a capa e a versão de vídeo no formulário de upload', function () {
     $editor = editorialUser(['editor']);
     $this->actingAs($editor)->withSession(['identity.version' => 1, 'identity.mfa' => [$editor->id, 1]]);
     $notes = 'Autorização da distribuidora <em>pendente</em>.';
+    $synopsis = 'Uma aventura em busca de um filme perdido.';
     $cover = file_get_contents(base_path('cine-fixtures/catalog-cover.png'));
+    $categories = DB::table('categories')->whereIn('slug', ['aventura', 'ficcao'])->pluck('id')->all();
     $form = [
-        'name' => 'Obra enviada', 'slug' => 'obra-enviada', 'categories' => 'Aventura, Ficção',
+        'name' => 'Obra enviada', 'slug' => 'obra-enviada', 'categories' => $categories, 'synopsis' => $synopsis,
         'image' => UploadedFile::fake()->createWithContent('capa.png', $cover), 'video_name' => 'original.mp4', 'editorial_notes' => $notes,
     ];
 
     $this->get('/admin')->assertOk()->assertSee('Nova obra')->assertDontSee('Anexar vídeo');
     $this->get(route('admin.new-title'))->assertOk()->assertSee('Ficha da obra')->assertSee('Anexar capa')->assertSee('Anexar vídeo')
-        ->assertSee('Observações')->assertDontSee('Duração em segundos');
+        ->assertSee('Sinopse')->assertSee('Observações')->assertSee('MP4 ou MKV')->assertDontSee('Duração em segundos');
     $this->post('/admin/upload', array_replace($form, ['image' => UploadedFile::fake()->createWithContent('grande.png', $cover)->size(769)]), ['Accept' => 'application/json'])
         ->assertUnprocessable()->assertJsonValidationErrors('image');
+    $this->post('/admin/upload', array_replace($form, ['video_name' => 'original.avi']), ['Accept' => 'application/json'])
+        ->assertUnprocessable()->assertJsonValidationErrors('video_name');
     $this->assertDatabaseMissing('titles', ['slug' => 'obra-enviada']);
     $response = $this->post('/admin/upload', $form, ['Accept' => 'application/json'])->assertOk();
     $title = DB::table('titles')->where('slug', 'obra-enviada')->first();
     $media = DB::table('media_versions')->where('title_id', $title->id)->get()->keyBy('kind');
     expect($title->editorial_notes)->toBe($notes)->and($title->year)->toBeNull()->and($title->published_at)->toBeNull();
+    expect($title->synopsis)->toBe($synopsis);
     $this->assertDatabaseHas('art_contents', ['version_id' => $media['art']->id, 'mime_type' => 'image/png']);
     $this->assertDatabaseHas('media_versions', ['id' => $media['video']->id, 'source_ref' => 'original.mp4', 'state' => 'pending']);
     $this->assertDatabaseCount('category_title', 2);
     $response->assertJsonPath('destination', route('admin.title', ['title' => $title->id, 'envio' => $media['video']->id]));
     $response->assertJsonPath('ticketUrl', route('admin.video.ticket', ['title' => $title->id, 'version' => $media['video']->id]));
     $this->postJson($response->json('ticketUrl'))->assertOk();
-    $this->get($response->json('destination'))->assertOk()->assertSee($notes)->assertSee('Em processamento')->assertDontSee($notes, false)
+    $this->get($response->json('destination'))->assertOk()->assertSee($synopsis)->assertSee($notes)->assertSee('Verificando envio')->assertDontSee($notes, false)
         ->assertDontSee('Versões de mídia')->assertDontSee('Registrar versão manualmente');
     $this->get('/admin/titles/'.$title->id.'/review')->assertNotFound();
+});
+
+it('edita e apaga a sinopse pela ficha e a preserva em formulários sem o campo', function () {
+    $editor = editorialUser(['editor']);
+    $this->actingAs($editor)->withSession(['identity.version' => 1, 'identity.mfa' => [$editor->id, 1]]);
+    $form = ['name' => 'Obra com sinopse', 'slug' => 'obra-com-sinopse'];
+    $this->postJson(route('admin.upload.create'), $form)->assertOk();
+    $title = DB::table('titles')->where('slug', $form['slug'])->first();
+    $upload = route('admin.upload.update', $title->id);
+    $synopsis = "A viagem começa à meia-noite.\nO destino ainda é um mistério.";
+
+    $this->postJson($upload, $form + ['revision' => 1, 'synopsis' => str_repeat('x', 4001)])
+        ->assertUnprocessable()->assertJsonValidationErrors('synopsis');
+    $this->postJson($upload, $form + ['revision' => 1, 'synopsis' => $synopsis])->assertOk();
+    $this->get(route('admin.title', $title->id))->assertOk()->assertSee($synopsis);
+
+    $this->post('/admin/titles/'.$title->id, $form + ['revision' => 2, 'type' => 'film', 'year' => 2026])
+        ->assertRedirect(route('admin.title', $title->id).'#metadados');
+    $this->postJson($upload, $form + ['revision' => 3])->assertOk();
+    $this->assertDatabaseHas('titles', ['id' => $title->id, 'synopsis' => $synopsis]);
+
+    $this->postJson($upload, $form + ['revision' => 4, 'synopsis' => ''])->assertOk();
+    $this->assertDatabaseHas('titles', ['id' => $title->id, 'synopsis' => '']);
+});
+
+it('agenda a publicação no mesmo envio e consulta o progresso até o vídeo ficar pronto', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $title = AuditCatalogSeeder::FILM;
+    $editor = editorialUser(['editor']);
+    $publisher = editorialUser(['editor', 'publisher']);
+    $route = route('admin.upload.update', $title);
+    $form = ['name' => 'Estação das Orquídeas', 'slug' => 'estacao-das-orquideas', 'revision' => 1,
+        'video_name' => 'novo-original.mkv', 'publish' => true];
+    $this->actingAs($editor)->withSession(['identity.version' => 1, 'identity.mfa' => [$editor->id, 1]])
+        ->postJson($route, $form)->assertForbidden();
+    $this->actingAs($publisher)->withSession(['identity.version' => 1, 'identity.mfa' => [$publisher->id, 1]]);
+
+    $save = $this->postJson($route, $form)->assertOk()
+        ->assertJsonPath('message', 'Publicação agendada para quando o vídeo estiver pronto.');
+    $version = DB::table('media_versions')->where('source_ref', $form['video_name'])->value('id');
+    $this->postJson($save->json('ticketUrl'))->assertOk();
+    $this->get($save->json('destination'))->assertOk()->assertSee('Salvar e Publicar')->assertSee('data-media-meter', false);
+    $progress = route('admin.video.progress', ['title' => $title, 'version' => $version]);
+    Http::fake(['vod:8099/*' => Http::sequence()
+        ->push(['state' => 'waiting'])
+        ->push(['state' => 'processing', 'progress' => 37])
+        ->push(['state' => 'processed', 'sha256' => str_repeat('a', 64)])]);
+    $this->getJson($progress)->assertOk()->assertJsonPath('state', 'pending')->assertJsonPath('progress', null);
+    $this->getJson($progress)->assertOk()->assertJsonPath('state', 'processing')->assertJsonPath('progress', 37);
+    $this->assertDatabaseHas('titles', ['id' => $title, 'active_video_id' => AuditCatalogSeeder::VIDEO]);
+    app(Reconcile::class)->run(app(VodGateway::class));
+    $this->assertDatabaseHas('titles', ['id' => $title, 'active_video_id' => $version]);
+    $this->assertDatabaseMissing('pending_publications', ['title_id' => $title]);
+    $this->getJson($progress)->assertOk()->assertJsonPath('progress', 100)->assertJsonPath('state', 'ready');
 });
 
 it('mantém a edição e o envio de novas versões de obras e episódios pelo mesmo formulário', function () {
@@ -378,17 +452,43 @@ it('mantém a edição e o envio de novas versões de obras e episódios pelo me
     $editor = editorialUser(['editor']);
     $this->actingAs($editor)->withSession(['identity.version' => 1, 'identity.mfa' => [$editor->id, 1]]);
     $title = DB::table('titles')->where('id', AuditCatalogSeeder::SERIES)->first();
+    $synopsis = 'Uma nova descrição pública para a série.';
+    $fantasia = DB::table('categories')->where('slug', 'fantasia')->value('id');
     $form = [
         'name' => 'Tentativa de alterar o título publicado', 'slug' => 'outro-slug', 'revision' => $title->revision,
-        'video_name' => 'episodio.mp4', 'editorial_notes' => 'Contrato de exibição.', 'categories' => 'Fantasia',
+        'video_name' => 'episodio.MKV', 'editorial_notes' => 'Contrato de exibição.', 'categories' => [$fantasia],
+        'synopsis' => $synopsis,
     ];
 
+    $this->get(route('admin.title', $title->id))->assertOk()->assertSee('name="synopsis" maxlength="4000" rows="4">', false);
     $this->postJson(route('admin.upload.update', $title->id), $form)->assertUnprocessable()->assertJsonValidationErrors('video_name');
     $this->postJson(route('admin.upload.update', $title->id), $form + ['episode_id' => AuditCatalogSeeder::EPISODE])->assertOk();
-    $this->assertDatabaseHas('titles', ['id' => $title->id, 'name' => $title->name, 'slug' => $title->slug, 'editorial_notes' => 'Contrato de exibição.']);
-    $this->assertDatabaseHas('media_versions', ['episode_id' => AuditCatalogSeeder::EPISODE, 'source_ref' => 'episodio.mp4']);
+    $this->assertDatabaseHas('titles', ['id' => $title->id, 'name' => $title->name, 'slug' => $title->slug, 'synopsis' => $synopsis, 'editorial_notes' => 'Contrato de exibição.']);
+    $this->assertDatabaseMissing('category_title', ['title_id' => $title->id, 'category_id' => $fantasia]);
+    $this->assertDatabaseHas('media_versions', ['episode_id' => AuditCatalogSeeder::EPISODE, 'source_ref' => 'episodio.MKV']);
     $this->postJson(route('admin.upload.update', $title->id), $form + ['episode_id' => AuditCatalogSeeder::EPISODE])->assertConflict();
-    $this->get('/title/'.$title->slug)->assertOk()->assertDontSee('Contrato de exibição.');
+    $this->get('/title/'.$title->slug)->assertOk()->assertSee($synopsis)->assertDontSee('Contrato de exibição.');
+});
+
+it('oferece na página pública um atalho de edição para a sessão editorial verificada', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $publicUrl = route('catalog.title', 'estacao-das-orquideas');
+    $editorialUrl = route('admin.title', AuditCatalogSeeder::FILM);
+    $this->get($publicUrl)->assertOk()->assertDontSee('Editar obra');
+
+    $publisher = editorialUser(['publisher']);
+    $this->actingAs($publisher)->withSession(['identity.version' => 1, 'identity.mfa' => [$publisher->id, 1]]);
+    $this->get($publicUrl)->assertOk()->assertDontSee('Editar obra');
+
+    $editor = editorialUser(User::ROLES);
+    $this->actingAs($editor)->withSession(['identity.version' => 1, 'identity.mfa' => null]);
+    $this->get($publicUrl)->assertOk()->assertDontSee('Editar obra');
+    $this->withSession(['identity.version' => 0, 'identity.mfa' => [$editor->id, 1]])
+        ->get($publicUrl)->assertOk()->assertDontSee('Editar obra');
+
+    $this->withSession(['identity.version' => 1])->get($publicUrl)->assertOk()
+        ->assertSee('Editar obra')->assertSee('href="'.$editorialUrl.'#ficha"', false);
+    $this->get($editorialUrl)->assertOk()->assertSee('Sinopse');
 });
 
 it('publica uma ficha simples quando os dois arquivos estão prontos', function () {
@@ -450,16 +550,14 @@ it('entrega somente a arte armazenada e selecionada até a retirada da obra', fu
     $upload = $this->actingAs($admin)->withSession(['identity.version' => 1, 'identity.mfa' => [$admin->id, 1]])
         ->post("/admin/titles/$title/files", [
             'name' => 'Estação das Orquídeas', 'slug' => 'estacao-das-orquideas', 'revision' => 1,
-            'image' => UploadedFile::fake()->createWithContent('capa-nova.png', $cover),
+            'image' => UploadedFile::fake()->createWithContent('capa-nova.png', $cover), 'publish' => true,
         ], ['Accept' => 'application/json'])->assertOk();
     $version = DB::table('media_versions')->where('source_ref', 'capa-nova.png')->value('id');
     $url = route('catalog.art', $version);
-    $this->get($upload->json('destination'))->assertOk()->assertSee('capa-nova.png')
-        ->assertDontSee('Arquivos e direitos')->assertDontSee('disabled>Atualizar publicação', false);
-    $this->get($url)->assertNotFound();
+    $this->get($upload->json('destination'))->assertOk()->assertSee('Salvar e Publicar')
+        ->assertDontSee('Arquivos e direitos')->assertDontSee('Atualizar publicação');
+    $upload->assertJsonPath('message', 'Publicação atualizada com a nova capa.');
     $this->post("/admin/titles/$title/media/$version/approve")->assertNotFound();
-    $this->post("/admin/titles/$title/publish", ['revision' => 2])
-        ->assertRedirect()->assertSessionHas('status', 'Publicação atualizada com a nova capa.');
     $this->assertDatabaseHas('titles', ['id' => $title, 'active_art_id' => $version, 'active_video_id' => AuditCatalogSeeder::VIDEO]);
     $this->get($original)->assertNotFound();
     $this->get($url)->assertOk()->assertHeader('Cache-Control', 'no-store, private');

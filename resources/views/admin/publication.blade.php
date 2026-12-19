@@ -5,6 +5,9 @@
     $pending = $publicationOptions['pending'];
 @endphp
 <div id="publicacao" class="editorial-publish">
+    @if ($pendingPublication !== null)
+        <p class="editorial-publish-pending">Publicação agendada para quando o vídeo estiver pronto.</p>
+    @endif
     @if ($cover && $cover->id !== $record->active_art_id)
         <p class="editorial-publish-pending">Capa pronta: {{ $cover->source_ref }}</p>
     @endif
@@ -12,11 +15,13 @@
         <p class="editorial-publish-pending">Vídeo pronto: {{ $video->source_ref }}</p>
     @endif
     <div class="editorial-publish-actions">
-        <form method="post" action="{{ url($base.'/publish') }}">
-            @csrf
-            <input name="revision" type="hidden" value="{{ $record->revision }}">
-            <button class="btn primary" type="submit" @disabled($pending !== [])>{{ $published ? 'Atualizar publicação' : 'Publicar' }}</button>
-        </form>
+        @cannot('editorial', 'editor')
+            <form method="post" action="{{ url($base.'/publish') }}">
+                @csrf
+                <input name="revision" type="hidden" value="{{ $record->revision }}">
+                <button class="btn primary" type="submit" @disabled($pending !== [])>Publicar</button>
+            </form>
+        @endcannot
         @if ($published)
             <form method="post" action="{{ url($base.'/withdraw') }}">
                 @csrf

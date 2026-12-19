@@ -10,9 +10,7 @@
         $onAccountPage = request()->routeIs('account.*', 'identity.security');
         $showEditorial = $accountUser?->active
             && $accountUser->roles !== []
-            && $accountUser->hasConfirmedSecondFactor()
-            && session('identity.version') === $accountUser->session_version
-            && session('identity.mfa') === [$accountUser->id, $accountUser->session_version];
+            && $accountUser->hasVerifiedSecondFactorSession(request()->session());
     @endphp
     <a class="skip" href="#principal">Pular para o conteúdo</a>
     <header class="site-header" data-site-header>

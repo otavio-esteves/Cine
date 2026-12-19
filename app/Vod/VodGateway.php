@@ -2,6 +2,7 @@
 
 namespace App\Vod;
 
+use Illuminate\Http\Client\HttpClientException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -59,22 +60,29 @@ final class VodGateway
             && hash_equals(hash_hmac('sha256', "$timestamp.$body", (string) config('cine.vod_event_key')), $signature);
     }
 
-    /** @return array{state: string, sha256?: string} */
+    /** @return array{state: string, sha256?: string, progress?: int} */
     public function status(string $id): array
     {
         if (! $this->enabled() || ! Str::isUuid($id)) {
             throw new RuntimeException('Provedor de vídeo indisponível.');
         }
         $origin = $this->provider() === 'local' ? 'http://vod:8099' : $this->gatewayOrigin();
-        $response = Http::withToken((string) config('cine.vod_key'))->withoutRedirecting()
-            ->connectTimeout(2)->timeout(4)->get("$origin/internal/status/$id");
-        $state = $response->throw()->json('state');
+        try {
+            $response = Http::withToken((string) config('cine.vod_key'))->withoutRedirecting()
+                ->connectTimeout(2)->timeout(4)->get("$origin/internal/status/$id")->throw();
+        } catch (HttpClientException $error) {
+            throw new RuntimeException('Não foi possível consultar o provedor de vídeo.', previous: $error);
+        }
+        $state = $response->json('state');
         $hash = $response->json('sha256');
         if ($state === 'processed' && is_string($hash) && preg_match('/^[0-9a-f]{64}$/D', $hash)) {
             return ['state' => $state, 'sha256' => $hash];
         }
         if (in_array($state, ['waiting', 'processing', 'failed'], true)) {
-            return ['state' => $state];
+            $progress = $response->json('progress');
+
+            return ['state' => $state] + ($state === 'processing' && is_int($progress) && $progress >= 0 && $progress < 100
+                ? ['progress' => $progress] : []);
         }
 
         throw new RuntimeException('Estado do provedor de vídeo inválido.');

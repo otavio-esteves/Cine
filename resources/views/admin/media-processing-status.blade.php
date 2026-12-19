@@ -1,11 +1,22 @@
 @php
     $technical = match ($version->state) {
         'pending' => 'Aguardando envio',
-        'uploading' => 'Em processamento',
+        'uploading' => 'Verificando envio',
         'ready' => 'Pronto',
         'failed' => 'Falha no processamento',
+        'expired' => 'Envio não concluído',
         'withdrawn' => 'Retirado',
         default => 'Indisponível',
     };
 @endphp
-<p class="editorial-publish-pending"><strong>{{ $version->source_ref }}</strong> <x-editorial-status :label="$technical" :tone="$version->state === 'ready' ? 'success' : ($version->state === 'failed' ? 'danger' : 'info')" /></p>
+<div class="editorial-processing" @if ($version->state === 'uploading') data-media-progress="{{ route('admin.video.progress', ['title' => $record->id, 'version' => $version->id]) }}" @endif>
+    <div class="editorial-processing-heading">
+        <strong>{{ $version->source_ref }}</strong>
+        <x-editorial-status :label="$technical" :tone="in_array($version->state, ['failed', 'expired'], true) ? 'danger' : 'info'" data-media-label role="status" />
+        <span class="editorial-processing-percent" data-media-percent hidden></span>
+    </div>
+    @if ($version->state === 'uploading')
+        <progress data-media-meter max="100" aria-label="Processamento do vídeo" hidden></progress>
+        <a class="btn editorial-compact" data-media-refresh href="{{ url()->full() }}" hidden>Atualizar situação</a>
+    @endif
+</div>

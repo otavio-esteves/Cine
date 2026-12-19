@@ -1,6 +1,6 @@
 # Sobreponha ao Compose de auditoria. Crie .local/vod com acesso de escrita para o UID 1000.
 x-upload-limit: &upload-limit
-  CINE_VOD_UPLOAD_MAX_BYTES: "2147483648"
+  CINE_VOD_UPLOAD_MAX_BYTES: "${CINE_VOD_UPLOAD_MAX_BYTES:-21474836480}"
 
 services:
   app:

@@ -10,15 +10,16 @@
 @section('shell')
     <main class="player-stage" tabindex="0" data-player data-authorize="{{ route('playback.authorize', $viewing->active_video_id) }}"
         data-entry="{{ $viewing->id }}" data-legacy="{{ $viewing->legacy_id ?? '' }}">
-        <video controls playsinline preload="none" poster="{{ route('catalog.art', $title->active_art_id) }}" aria-labelledby="page-heading"></video>
+        <video playsinline preload="none" poster="{{ route('catalog.art', $title->active_art_id) }}" aria-labelledby="page-heading"></video>
         <header class="player-heading">
             @php($return = isset($viewing->season_number) ? route('catalog.title', ['slug' => $title->slug, 'temporada' => $viewing->season_number, 'pagina' => request()->integer('pagina', 1) > 1 ? request()->integer('pagina') : null]).'#episodes-title' : route('catalog.title', $title->slug))
             <a class="btn player-back" href="{{ $return }}"><x-icon name="arrow" /> Voltar<span class="sr-only"> para a ficha</span></a>
             <h1 id="page-heading" tabindex="-1">{{ $viewing->name }}</h1>
+            <button class="btn player-unmute" type="button" data-player-unmute hidden><x-icon name="volume" /> Ativar som</button>
         </header>
         <div class="player-start">
-            <button class="btn primary" type="button" data-start><x-icon name="play" /><span data-start-label>Carregar reprodução</span></button>
-            <p role="status" data-player-status></p>
+            <button class="btn primary" type="button" data-start hidden><x-icon name="play" /><span data-start-label>Reproduzir</span></button>
+            <p role="status" data-player-status>Preparando reprodução…</p>
         </div>
         <div class="player-controls" role="group" aria-label="Controles de reprodução" hidden data-player-controls>
             <button class="icon player-play" type="button" data-player-toggle aria-label="Reproduzir" aria-keyshortcuts="K"><x-icon name="play" class="viewer-play" /><x-icon name="pause" class="viewer-pause" /></button>

@@ -19,6 +19,7 @@
                     <div><dt>Título</dt><dd>{{ $record->name }}</dd></div>
                     <div><dt>Slug</dt><dd>{{ $record->slug }}</dd></div>
                     @if ($categoryText !== '')<div><dt>Gênero</dt><dd>{{ $categoryText }}</dd></div>@endif
+                    @if ($record->synopsis !== '')<div><dt>Sinopse</dt><dd class="editorial-multiline">{{ $record->synopsis }}</dd></div>@endif
                     @if ($record->editorial_notes !== null)<div><dt>Observações</dt><dd class="editorial-multiline">{{ $record->editorial_notes }}</dd></div>@endif
                 </dl>
             </div>

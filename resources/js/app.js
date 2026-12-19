@@ -256,29 +256,39 @@ if (!resolveLegacy()) {
     Alpine.start();
 }
 
-async function sendVideoPart(url, file, uploadId, start, end) {
+function videoContentType(file) {
+    if (/\.mp4$/i.test(file.name)) return 'video/mp4';
+    if (/\.mkv$/i.test(file.name)) return 'video/x-matroska';
+    return null;
+}
+
+const videoProviderBusy = 'O provedor está ocupado com outro envio ou processamento. Aguarde e clique em Continuar envio.';
+
+async function sendVideoPart(url, file, contentType, uploadId, start, end) {
     const headers = {
-        'Content-Type': 'video/mp4',
+        'Content-Type': contentType,
         'Content-Range': `bytes ${start}-${end - 1}/${file.size}`,
         'Upload-Id': uploadId,
     };
     const body = file.slice(start, end);
     const expectedStatus = end === file.size ? 202 : 204;
+    let response;
     for (let attempt = 0; attempt < 4; attempt++) {
-        const response = await globalThis.fetch(url, { method: 'PUT', headers, body }).catch(() => null);
+        response = await globalThis.fetch(url, { method: 'PUT', headers, body }).catch(() => null);
         if (response?.status === expectedStatus) return;
+        if (response?.status === 404) throw new Error('O provedor recusou o arquivo.', { cause: 404 });
         if (response?.status === 507) throw new Error('O servidor está sem espaço para receber este arquivo.');
         if (response?.status === 409) throw new Error('O envio foi interrompido. Selecione o arquivo novamente para reiniciar.', { cause: 409 });
         if (response && response.status !== 429 && response.status < 500) throw new Error('O provedor recusou o arquivo.');
         if (attempt < 3) await new Promise(resolve => globalThis.setTimeout(resolve, 1000 * 2 ** attempt));
     }
-    throw new Error('O envio foi interrompido. Clique em Enviar ao provedor para tentar continuar.');
+    throw new Error(response?.status === 429 ? videoProviderBusy : 'O envio foi interrompido. Clique em Continuar envio para tentar novamente.');
 }
 
 function videoProblem(file, maxBytes) {
     if (!file) return '';
     if (file.size === 0) return 'O arquivo está vazio.';
-    if (!/\.mp4$/i.test(file.name)) return 'Escolha um vídeo no formato MP4.';
+    if (!videoContentType(file)) return 'Escolha um vídeo no formato MP4 ou MKV.';
     if (maxBytes && file.size > maxBytes) {
         const gibibytes = maxBytes >= 1024 ** 3;
         const limit = maxBytes / (gibibytes ? 1024 ** 3 : 1024 ** 2);
@@ -292,36 +302,81 @@ async function uploadRequest(url, csrf, body) {
         method: 'POST', credentials: 'same-origin', body,
         headers: { Accept: 'application/json', 'X-CSRF-TOKEN': csrf },
     });
+    if (response.status === 413) throw new Error('O envio da ficha excedeu o limite. Verifique se a capa tem até 768 KiB.');
     const data = await response.json().catch(() => null);
     if (!response.ok || !data) throw new Error(Object.values(data?.errors ?? {})[0]?.[0] ?? data?.message ?? 'Não foi possível salvar o envio.');
     return data;
 }
 
-async function transferVideo(endpoint, csrf, file, transfer, status) {
+async function videoUploadTicket(endpoint, csrf, file) {
     const ticket = await uploadRequest(endpoint, csrf);
     const url = new globalThis.URL(ticket.url, location.origin);
     if (url.origin !== location.origin || !url.pathname.startsWith('/vod/upload/')) throw new Error('Endereço de upload inválido.');
     const problem = videoProblem(file, ticket.maxBytes);
     if (problem) throw new Error(problem);
+    return { ...ticket, url };
+}
+
+async function transferVideo(endpoint, csrf, file, transfer, status) {
+    let ticket = await videoUploadTicket(endpoint, csrf, file);
+    const contentType = videoContentType(file);
 
     if (Number.isSafeInteger(ticket.chunkBytes) && ticket.chunkBytes > 0) {
         transfer.id ??= globalThis.crypto.randomUUID();
         while (transfer.offset < file.size) {
             status.textContent = `Enviando vídeo… ${Math.floor(transfer.offset * 100 / file.size)}%`;
             const end = Math.min(transfer.offset + ticket.chunkBytes, file.size);
-            await sendVideoPart(url, file, transfer.id, transfer.offset, end);
+            try {
+                await sendVideoPart(ticket.url, file, contentType, transfer.id, transfer.offset, end);
+            } catch (error) {
+                if (error.cause !== 404) throw error;
+                ticket = await videoUploadTicket(endpoint, csrf, file);
+                await sendVideoPart(ticket.url, file, contentType, transfer.id, transfer.offset, end);
+            }
             transfer.offset = end;
         }
     } else {
-        const upload = await globalThis.fetch(url, { method: 'PUT', body: file, headers: { 'Content-Type': 'video/mp4' } });
+        const upload = await globalThis.fetch(ticket.url, { method: 'PUT', body: file, headers: { 'Content-Type': contentType } });
+        if (upload.status === 429) throw new Error(videoProviderBusy);
         if (!upload.ok) throw new Error('O provedor recusou o arquivo.');
     }
+}
+
+const categoryPickers = document.querySelectorAll('[data-category-picker]');
+for (const picker of categoryPickers) {
+    const selection = picker.querySelector('[data-category-summary]');
+    const help = picker.querySelector('[data-category-help]');
+    picker.addEventListener('change', event => {
+        if (!event.target.matches('input[type=checkbox]')) return;
+        const selected = [...picker.querySelectorAll('input:checked')];
+        if (selected.length > 8) {
+            event.target.checked = false;
+            if (help) help.textContent = 'O limite é de oito categorias.';
+            return;
+        }
+        const names = selected.map(input => input.dataset.categoryName).join(', ');
+        selection.textContent = names || picker.dataset.emptyLabel;
+        selection.title = names;
+        if (help) help.textContent = 'Selecione até oito categorias.';
+    });
+    picker.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || !picker.open) return;
+        picker.open = false;
+        picker.querySelector('summary').focus();
+    });
+}
+if (categoryPickers.length > 0) {
+    document.addEventListener('click', event => {
+        for (const picker of categoryPickers) {
+            if (picker.open && !picker.contains(event.target)) picker.open = false;
+        }
+    });
 }
 
 for (const form of document.querySelectorAll('[data-editorial-upload]')) {
     const input = form.querySelector('[data-video-file]');
     const status = form.querySelector('[role=status]');
-    const button = form.querySelector('button');
+    const button = form.querySelector('button[type=submit]');
     const submitLabel = button.querySelector('span');
     const savedWork = form.querySelector('[data-saved-work]');
     const cover = form.querySelector('[name=image]');
@@ -329,16 +384,14 @@ for (const form of document.querySelectorAll('[data-editorial-upload]')) {
     let transfer = { offset: 0 };
     let saved;
 
-    function updateSubmitLabel() {
-        submitLabel.textContent = input.files.length || cover.files.length ? 'Salvar e enviar' : 'Salvar ficha';
-    }
-    input.addEventListener('change', updateSubmitLabel);
-    cover.addEventListener('change', updateSubmitLabel);
-
     form.addEventListener('submit', async event => {
         event.preventDefault();
         if (button.disabled) return;
         const file = input.files[0];
+        if (cover.files[0]?.size > Number(cover.dataset.maxBytes)) {
+            status.textContent = 'Envie uma capa de até 768 KiB.';
+            return;
+        }
         const problem = videoProblem(file, Number(form.dataset.maxBytes));
         if (problem) {
             status.textContent = problem;
@@ -353,7 +406,7 @@ for (const form of document.querySelectorAll('[data-editorial-upload]')) {
         try {
             saved ??= await uploadRequest(form.action, csrf, body);
             if (file && saved.ticketUrl) await transferVideo(saved.ticketUrl, csrf, file, transfer, status);
-            status.textContent = file ? 'Vídeo recebido para processamento.' : 'Obra salva.';
+            status.textContent = file ? 'Vídeo recebido para processamento.' : saved.message;
             location.assign(saved.destination);
         } catch (error) {
             button.disabled = false;
@@ -382,7 +435,62 @@ function openFichaSection() {
     if (target.closest('details')) target.scrollIntoView({ block: 'nearest' });
 }
 
-if (document.querySelector('.editorial-ficha')) {
+const ficha = document.querySelector('.editorial-ficha');
+if (ficha) {
     openFichaSection();
     globalThis.addEventListener('hashchange', openFichaSection);
+
+    let editing = false;
+    ficha.addEventListener('input', () => { editing = true; });
+    ficha.addEventListener('change', () => { editing = true; });
+    ficha.addEventListener('submit', () => { editing = true; });
+    for (const indicator of ficha.querySelectorAll('[data-media-progress]')) {
+        const meter = indicator.querySelector('[data-media-meter]');
+        const label = indicator.querySelector('[data-media-label]');
+        const percent = indicator.querySelector('[data-media-percent]');
+        const refresh = indicator.querySelector('[data-media-refresh]');
+        const statusLabels = {
+            pending: 'Aguardando envio',
+            uploading: 'Verificando envio',
+            processing: 'Em processamento',
+            failed: 'Falha no processamento',
+            expired: 'Envio não concluído',
+            withdrawn: 'Retirado',
+        };
+
+        async function poll() {
+            try {
+                const response = await globalThis.fetch(indicator.dataset.mediaProgress, {
+                    headers: { Accept: 'application/json' }, credentials: 'same-origin',
+                });
+                if (response.status >= 400 && response.status < 500) return;
+                if (response.ok) {
+                    const current = await response.json();
+                    if (statusLabels[current.state]) label.textContent = statusLabels[current.state];
+                    meter.hidden = !['processing', 'ready'].includes(current.state);
+                    percent.hidden = meter.hidden || !Number.isInteger(current.progress);
+                    if (Number.isInteger(current.progress)) {
+                        meter.value = Math.max(meter.value, current.progress);
+                        percent.textContent = `${meter.value}%`;
+                    }
+                    if (current.state === 'ready') {
+                        label.textContent = 'Pronto';
+                        label.dataset.tone = 'success';
+                        if (editing) refresh.hidden = false;
+                        else location.reload();
+                        return;
+                    }
+                    if (['failed', 'expired', 'withdrawn'].includes(current.state)) {
+                        label.dataset.tone = 'danger';
+                        return;
+                    }
+                }
+            } catch {
+                // The next poll can pick up after a transient failure.
+            }
+            globalThis.setTimeout(poll, 3500);
+        }
+
+        void poll();
+    }
 }

@@ -13,12 +13,13 @@ for service in app web; do
         for path in .env .git assets docs references tests node_modules index.html; do
             test ! -e "/app/$path" || { printf "Arquivo indevido: %s\n" "$path" >&2; exit 1; }
         done
-        test -z "$(find /app \( -iname "*.mp4" -o -iname "*.vtt" -o -iname "*.webp" -o -name "catalog.js" \) -print)"
+        test -z "$(find /app \( -iname "*.mp4" -o -iname "*.mkv" -o -iname "*.vtt" -o -iname "*.webp" -o -name "catalog.js" \) -print)"
         cd /app/public
         find . -type f | sort
         test -z "$(find . -type l -print)"
     ' | awk '
         /^\.\/index\.php$/ || /^\.\/build\/manifest\.json$/ || /^\.\/build\/assets\/[[:alnum:]_-]+-[[:alnum:]_-]+\.(css|js)$/ || /^\.\/build\/assets\/(inter|barlow-condensed-800|bricolage-grotesque-cinne)-[[:alnum:]_-]+\.woff2$/ || /^\.\/build\/assets\/profile-avatars-[[:alnum:]_-]+\.jpg$/ { print; next }
+        /^\.\/build\/assets\/profile-avatar-(axolote|astronauta|jardineira|samambaia|gatuno|montanhista|partitura)-[[:alnum:]_-]+\.jpg$/ { print; next }
         { print "Arquivo público fora da lista: " $0 > "/dev/stderr"; invalid=1 }
         END { exit invalid || NR == 0 }
     '

@@ -8,7 +8,9 @@ use Illuminate\Support\Str;
 
 final class MediaRegistration
 {
-    public const COVER_RULES = 'image|mimetypes:image/png,image/jpeg,image/webp|max:768|dimensions:max_width=4096,max_height=4096';
+    public const COVER_MAX_KIB = 768;
+
+    public const COVER_RULES = 'image|mimetypes:image/png,image/jpeg,image/webp|max:'.self::COVER_MAX_KIB.'|dimensions:max_width=4096,max_height=4096';
 
     public function register(string $title, int $actor, string $kind, string $provider, string $source, ?UploadedFile $cover = null, ?string $episode = null): string
     {

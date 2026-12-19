@@ -18,6 +18,9 @@
                             <a class="btn primary" href="{{ route('watch.title', $title->slug) }}"><x-icon name="play" /> Assistir agora</a>
                         @endif
                         @include('catalog.favorite')
+                        @if (auth()->user()?->hasVerifiedSecondFactorSession(request()->session()) && Gate::allows('editorial', 'editor'))
+                            <a class="btn" href="{{ route('admin.title', $title->id) }}#ficha"><x-icon name="edit" /> Editar obra</a>
+                        @endif
                     </div>
                 </div>
             </div>

@@ -6,7 +6,7 @@ Execute `bash scripts/audit-local.sh` a partir de uma cópia do repositório. S�
 
 1. Inicializa Laravel, PHP-FPM, Nginx, PostgreSQL e Redis. Passa pela imagem de execução com acervo vazio e por um banco PostgreSQL separado para as suítes PHP.
 2. Carrega somente exemplos sintéticos no projeto de auditoria. Verifica o catálogo no Chromium.
-3. Cria mídia a partir de barras e áudio sintéticos. Exercita HLS, WebVTT, upload privado, processamento, autorização, sessão anterior e retirada no provedor local.
+3. Cria mídia a partir de barras e áudio sintéticos. Exercita upload privado de MP4 e MKV, processamento, HLS, WebVTT, autorização, sessão anterior e retirada no provedor local.
 4. Restaura uma cópia criptografada com GnuPG em um banco separado, reaplica as decisões duas vezes e verifica a obra retirada. Recria o provedor descartável, reconstrói HLS dos originais recuperados e reproduz o episódio de controle com legenda no Chromium.
 5. Remove a porta de origem e verifica o catálogo pelo proxy TLS na rede de entrada. O ensaio usa 50 requisições com cinco clientes simultâneos e mede p95. Procura a rota de busca nos logs e confirma que a consulta usada no ensaio ficou fora do registro.
 
@@ -37,17 +37,21 @@ O VOD local serve à homologação com mídia sintética. A seleção e a opera�
 
 ## Ficha da obra
 
-Anexe a capa em PNG, JPEG ou WebP de até 768 KiB e o vídeo em MP4. Clique em **Salvar e enviar**. O PostgreSQL guarda a capa e seu SHA-256. O provedor processa o vídeo e informa quando ele fica pronto.
+Escolha as categorias na ficha, anexe a capa em PNG, JPEG ou WebP de até 768 KiB e o vídeo em MP4 ou MKV. Clique em **Salvar e Publicar**. O PostgreSQL guarda a capa e seu SHA-256. A ficha acompanha o processamento da primeira faixa de vídeo e da primeira faixa de áudio, quando presente, para reprodução em HLS.
 
-Clique em **Publicar** ou **Atualizar publicação** para selecionar os arquivos prontos mais recentes. A rota `/art/{version}` entrega a capa selecionada com `Cache-Control: private, no-store`. **Retirar publicação** bloqueia a obra no catálogo e encerra novas entregas de mídia.
+Com `compose.vod-large.yaml`, o VOD local aceita até 20 GiB por arquivo em partes de 8 MiB. Defina `CINE_VOD_UPLOAD_MAX_BYTES` para ajustar o limite em bytes. O provedor verifica o espaço livre para guardar o original e gerar a versão de reprodução antes de aceitar o envio.
 
-O Cine armazena as legendas WebVTT junto com o catálogo e entrega a faixa em `/captions/{version}/pt-BR.vtt` com assinatura temporária. Omita a consulta desse caminho dos logs da borda. A retirada da faixa ou do vídeo bloqueia novas entregas.
+O provedor comunica que o vídeo está pronto assim que termina a versão principal. A qualidade leve é gerada depois, enquanto o provedor já pode receber o próximo arquivo. A geração das versões de vídeo segue uma por vez para respeitar os recursos do ambiente local.
+
+Se o vídeo ainda estiver em processamento, a publicação ocorre automaticamente quando ele estiver pronto e a ficha reunir os requisitos. A rota `/art/{version}` entrega a capa selecionada com `Cache-Control: private, no-store`. **Retirar publicação** bloqueia a obra no catálogo e encerra novas entregas de mídia.
+
+Envie as legendas separadamente em WebVTT. O Cine armazena as legendas junto com o catálogo e entrega a faixa em `/captions/{version}/pt-BR.vtt` com assinatura temporária. Omita a consulta desse caminho dos logs da borda. A retirada da faixa ou do vídeo bloqueia novas entregas.
 
 ## Contrato do gateway de produção
 
-O serviço de mídia recebe as rotas `/vod/play/` e `/vod/upload/` pela borda do mesmo domínio público. Remova cookies e credenciais de sessão antes do encaminhamento. Preserve os caminhos relativos das variantes e dos segmentos HLS, omita as URLs assinadas dos logs e impeça cache compartilhado. A origem `CINE_VOD_GATEWAY_URL` fornece `GET /internal/status/{version}` por HTTPS. Aceite `Authorization: Bearer` com `CINE_VOD_KEY` e retorne JSON com `state` em `waiting`, `processing`, `processed` ou `failed`. O estado `processed` deve incluir `sha256` do original.
+O serviço de mídia recebe as rotas `/vod/play/` e `/vod/upload/` pela borda do mesmo domínio público. Remova cookies e credenciais de sessão antes do encaminhamento. Preserve os caminhos relativos das variantes e dos segmentos HLS, omita as URLs assinadas dos logs e impeça cache compartilhado. A origem `CINE_VOD_GATEWAY_URL` fornece `GET /internal/status/{version}` por HTTPS. Aceite `Authorization: Bearer` com `CINE_VOD_KEY` e retorne JSON com `state` em `waiting`, `processing`, `processed` ou `failed`. O estado `processed` deve incluir `sha256` do original. Quando o processamento puder ser medido, `processing` pode incluir `progress` como inteiro de 0 a 99.
 
-- Para upload, aceite `PUT /vod/upload/{version}/{expiração}/{assinatura}` somente para a versão identificada, com corpo `video/mp4` e o limite de tamanho configurado. Mantenha o original privado. Use segundos Unix para a expiração e `HMAC-SHA256` hexadecimal da mensagem `upload|{version}|{expiração}`, com `CINE_VOD_KEY`.
+- Para upload, aceite `PUT /vod/upload/{version}/{expiração}/{assinatura}` somente para a versão identificada, com `Content-Type` igual a `video/mp4` para MP4 ou `video/x-matroska` para MKV. Aplique o limite de tamanho configurado, mantenha o original privado e processe ambos os formatos para HLS. Use segundos Unix para a expiração e `HMAC-SHA256` hexadecimal da mensagem `upload|{version}|{expiração}`, com `CINE_VOD_KEY`.
 - Para reprodução, aceite `GET /vod/play/{version}/{expiração}/{assinatura}/{arquivo}` apenas para os manifestos e segmentos HLS autorizados. A assinatura usa a mensagem `play|{version}|{expiração}`. Antes de entregar cada arquivo, consulte `GET /__cine/vod/allowed/{version}` na origem do Cine com o mesmo Bearer. Exija HTTP 204 e bloqueie a entrega em caso de erro, expiração ou indisponibilidade. Preserve a consulta mesmo ao usar cache interno.
 - Envie `POST /webhooks/media/gateway` ao Cine com JSON `id`, `version` e `environment` igual a `production`. Em `X-Cine-Timestamp`, inclua segundos Unix. Em `X-Cine-Signature`, use HMAC-SHA256 hexadecimal da concatenação `timestamp.corpo`, com `CINE_VOD_EVENT_KEY`. O Cine também consulta o estado para recuperar notificações perdidas.
 

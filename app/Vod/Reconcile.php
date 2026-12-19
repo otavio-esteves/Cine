@@ -3,6 +3,7 @@
 namespace App\Vod;
 
 use App\Editorial\Audit;
+use App\Editorial\Publication;
 use Illuminate\Support\Facades\DB;
 use stdClass;
 
@@ -18,16 +19,12 @@ final class Reconcile
             ->select('ingestions.*')
             ->orderBy('next_attempt_at')->limit(25)->get();
         foreach ($attempts as $attempt) {
+            $nextAttempt = now()->addSeconds(min(900, 15 * (2 ** min(6, $attempt->attempts))));
             $claimed = DB::table('ingestions')->where('version_id', $attempt->version_id)->where('attempts', $attempt->attempts)
                 ->where('state', 'pending')->where('next_attempt_at', '<=', now())->update([
-                    'attempts' => $attempt->attempts + 1, 'next_attempt_at' => now()->addSeconds(min(900, 15 * (2 ** min(6, $attempt->attempts)))),
+                    'attempts' => min(13, $attempt->attempts + 1), 'next_attempt_at' => $nextAttempt,
                 ]);
             if ($claimed !== 1) {
-                continue;
-            }
-            if ($attempt->attempts >= 12) {
-                $this->complete($attempt, ['state' => 'failed']);
-
                 continue;
             }
             try {
@@ -35,32 +32,39 @@ final class Reconcile
             } catch (\RuntimeException) {
                 continue;
             }
-            if (in_array($status['state'], ['processed', 'failed'], true)) {
-                $this->complete($attempt, $status);
+            if ($status['state'] === 'waiting' && $attempt->attempts >= 12) {
+                $status = ['state' => 'expired'];
+            }
+            if (in_array($status['state'], ['processed', 'failed', 'expired'], true)) {
+                $this->complete($attempt, $nextAttempt, $status);
             }
         }
     }
 
     /** @param array{state: string, sha256?: string} $status */
-    private function complete(stdClass $attempt, array $status): void
+    private function complete(stdClass $attempt, \DateTimeInterface $nextAttempt, array $status): void
     {
-        DB::transaction(function () use ($attempt, $status): void {
+        DB::transaction(function () use ($attempt, $nextAttempt, $status): void {
             $version = DB::table('media_versions')->where('id', $attempt->version_id)->first();
             if ($version === null) {
                 return;
             }
             $titleId = $version->title_id ?? DB::table('episodes')->join('seasons', 'episodes.season_id', '=', 'seasons.id')
                 ->where('episodes.id', $version->episode_id)->value('seasons.title_id');
-            DB::table('titles')->where('id', $titleId)->lockForUpdate()->first();
+            $title = DB::table('titles')->where('id', $titleId)->lockForUpdate()->first();
             $matched = DB::table('ingestions')->where('version_id', $version->id)->where('state', 'pending')
-                ->where('attempts', $attempt->attempts + 1)->update(['state' => $status['state']]);
+                ->where('attempts', min(13, $attempt->attempts + 1))->where('next_attempt_at', $nextAttempt)
+                ->update(['state' => $status['state']]);
             if ($matched !== 1) {
                 return;
             }
-            DB::table('media_versions')->where('id', $version->id)->where('state', 'uploading')
-                ->update(['state' => $status['state'] === 'processed' ? 'ready' : 'failed', 'sha256' => $status['sha256'] ?? null, 'updated_at' => now()]);
+            $updated = DB::table('media_versions')->where('id', $version->id)->where('state', 'uploading')
+                ->update(['state' => $status['state'] === 'processed' ? 'ready' : $status['state'], 'sha256' => $status['sha256'] ?? null, 'updated_at' => now()]);
             DB::table('vod_events')->where('version_id', $version->id)->whereNull('processed_at')->update(['processed_at' => now()]);
             Audit::record(null, 'vod.'.$status['state'], $version->id);
+            if ($title !== null) {
+                app(Publication::class)->completePending($title, $version, $updated === 1 && $status['state'] === 'processed');
+            }
         });
     }
 }

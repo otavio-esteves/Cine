@@ -71,6 +71,9 @@ final class VodController
                 DB::table('media_versions')->where('id', $version)->update(['state' => 'uploading', 'external_id' => $version]);
                 DB::table('ingestions')->insert(['version_id' => $version, 'state' => 'pending', 'created_at' => now(), 'next_attempt_at' => now()]);
                 Audit::record($actor, 'vod.upload_authorized', $version);
+            } else {
+                DB::table('ingestions')->where('version_id', $version)->where('state', 'pending')
+                    ->update(['attempts' => 0, 'next_attempt_at' => now()]);
             }
         });
         $chunkSize = $vod->uploadChunkSize();
@@ -80,6 +83,30 @@ final class VodController
             'url' => $vod->path('upload', $version, $time), 'maxBytes' => $vod->uploadLimit(),
         ] + ($chunkSize === null ? [] : ['chunkBytes' => $chunkSize]))
             ->header('Cache-Control', 'no-store, private');
+    }
+
+    public function progress(string $title, string $version, Publication $publication, VodGateway $vod): JsonResponse
+    {
+        abort_unless(Gate::allows('editorial', 'editor') || Gate::allows('editorial', 'publisher'), 403);
+        $media = $publication->version($title, $version);
+        abort_unless($media->kind === 'video', 404);
+        $state = $media->state;
+        $progress = $state === 'ready' ? 100 : null;
+        if ($state === 'uploading' && $vod->enabled() && $vod->supports($media->provider)) {
+            try {
+                $provider = $vod->status($version);
+                $state = match ($provider['state']) {
+                    'waiting' => 'pending',
+                    'failed' => 'failed',
+                    default => 'processing',
+                };
+                $progress = $provider['state'] === 'processed' ? 99 : ($provider['progress'] ?? null);
+            } catch (\RuntimeException) {
+                // Keep showing the database state while the provider is unavailable.
+            }
+        }
+
+        return response()->json(compact('state', 'progress'))->header('Cache-Control', 'private, no-store');
     }
 
     public function event(Request $request, VodGateway $vod): Response

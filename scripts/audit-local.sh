@@ -45,10 +45,11 @@ bash scripts/check-package.sh
 "${audit_compose[@]}" run --rm --no-deps -e CINE_CATALOG_AUDIT_URL=http://web:8080 e2e node --test tests/integration/catalog.test.mjs
 film_version=10000000-0000-4000-8000-000000000004
 episode_version=10000000-0000-4000-8000-000000000007
-"${audit_compose[@]}" exec -T vod python3 service.py fixture "$film_version" "$episode_version"
+"${audit_compose[@]}" exec -T vod python3 service.py fixture "$film_version"
+"${audit_compose[@]}" exec -T vod python3 service.py fixture-mkv "$episode_version"
 "${audit_compose[@]}" exec -T vod cat "/tmp/cine-vod/$film_version/source.mp4" > "$audit_dir/input.mp4"
-"${audit_compose[@]}" exec -T vod cat "/tmp/cine-vod/$episode_version/source.mp4" > "$audit_dir/episode.mp4"
-chmod 644 "$audit_dir/input.mp4"
+"${audit_compose[@]}" exec -T vod cat "/tmp/cine-vod/$episode_version/source.mkv" > "$audit_dir/episode.mkv"
+chmod 644 "$audit_dir/input.mp4" "$audit_dir/episode.mkv"
 "${audit_compose[@]}" run --rm --no-deps app php artisan db:seed --class=AuditIdentitySeeder --force
 mkdir -m 700 "$audit_dir/gpg"
 openssl rand -hex 32 > "$audit_dir/backup.key"
@@ -57,9 +58,10 @@ backup_time=$SECONDS
 "${audit_compose[@]}" exec -T db sh -ec 'pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' |
     "${gpg_audit[@]}" --symmetric --cipher-algo AES256 --output "$audit_dir/catalog.gpg"
 original_hash=$(sha256sum "$audit_dir/input.mp4" | cut -d' ' -f1)
-episode_hash=$(sha256sum "$audit_dir/episode.mp4" | cut -d' ' -f1)
+episode_hash=$(sha256sum "$audit_dir/episode.mkv" | cut -d' ' -f1)
 "${gpg_audit[@]}" --symmetric --cipher-algo AES256 --output "$audit_dir/original.gpg" "$audit_dir/input.mp4"
-"${gpg_audit[@]}" --symmetric --cipher-algo AES256 --output "$audit_dir/episode.gpg" "$audit_dir/episode.mp4"
+"${gpg_audit[@]}" --symmetric --cipher-algo AES256 --output "$audit_dir/episode.gpg" "$audit_dir/episode.mkv"
 "${audit_compose[@]}" run --rm --no-deps -v "$audit_dir/input.mp4:/app/audit/input.mp4:ro" \
+    -v "$audit_dir/episode.mkv:/app/audit/episode.mkv:ro" \
     -e CINE_CATALOG_AUDIT_URL=http://web:8080 -e CINE_AUDIT_PASSWORD e2e node --test tests/integration/vod.test.mjs
 source "$root/scripts/audit-operations.sh"
