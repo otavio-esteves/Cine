@@ -24,16 +24,25 @@ A troca de e-mail requer SMTP. Em **Conta → Dados do perfil**, informe a senha
 
 Faça backup do PostgreSQL em armazenamento separado e proteja as chaves de restauração. Guarde a exportação completa de `php artisan cine:access-decisions` criptografada em armazenamento independente. Na troca de ambiente, suspenda as mudanças editoriais e de identidade na origem antes de gerar a exportação final. O comando lê um único snapshot do histórico.
 
-Restaure em banco isolado, execute as migrações compatíveis e aplique o arquivo com `CINE_RESTORE_MODE=true php artisan cine:restore-decisions <arquivo>`. A reaplicação compara os eventos com os que estão de fato no backup, inclusive quando transações concorrentes confirmam IDs em outra ordem. Recursos alterados depois da cópia ficam bloqueados para revisão. O processo expira convites pendentes e exige novo cadastro de MFA nas contas afetadas por mudanças de segundo fator. Invalide sessões, cache e autorizações temporárias antes de disponibilizar o ambiente recuperado.
+Restaure em banco isolado, execute as migrações compatíveis e aplique o arquivo com `CINE_RESTORE_MODE=true php artisan cine:restore-decisions <arquivo>`. A reaplicação compara os eventos com os que estão de fato no backup, inclusive quando transações concorrentes confirmam IDs em outra ordem. Recursos alterados depois da cópia ficam bloqueados para revisão. Mantenha o agendador e a entrada de eventos suspensos durante a restauração. O processo descarta agendamentos da cópia, expira convites pendentes e exige novo cadastro de MFA nas contas afetadas por mudanças de segundo fator. Uma legenda substituída depois da cópia fica indisponível até o reenvio da faixa revisada. Gere a exportação com a versão atual, que inclui os eventos de envio de legendas. Se só existir uma exportação antiga, confira as faixas contra os originais antes de reabrir o catálogo. Depois da recuperação, confirme novamente as publicações pendentes no painel. Invalide sessões, cache e autorizações temporárias antes de disponibilizar o ambiente recuperado.
 
 Se a reaplicação deixar o banco isolado sem uma conta de identidade ativa, execute `CINE_RESTORE_MODE=true php artisan cine:recover-identity <email-no-backup>` no console autorizado. O comando pede a nova senha em terminal e registra a recuperação. Confirme previamente a identidade do operador. Se o endereço válido tiver mudado desde a cópia, informe o endereço conferido com `--new-email`. Cadastre um autenticador, teste o painel e conclua a revisão das contas antes de promover o banco.
 
 Uma exportação inclui decisões reaplicadas em recuperações anteriores. Se o banco contiver recibos de uma versão que registrava apenas o ID, reaplique os arquivos originais de decisões antes da primeira exportação nessa versão. Preserve esses arquivos junto do histórico independente de acesso.
 
-Para uma entrega, registre os dois digests OCI da mesma revisão, prepare e teste as migrações, valide a configuração efetiva do Compose e ensaie a implantação em homologação. Preserve o par de digests imediatamente anterior com esquema compatível para reversão. A identidade TLS do ensaio e as chaves do provedor local são descartáveis.
+Ao iniciar o PHP-FPM, o contêiner gera os caches de configuração e rotas no volume temporário privado. Recrie o contêiner ao mudar a configuração. No ambiente local, cada processo do PHP-FPM pode manter uma conexão de leitura com o PostgreSQL. Escritas e transações usam outra conexão. Considere esses dois grupos ao dimensionar o limite de conexões. Alinhe as imagens de app, worker e scheduler e valide com `bash scripts/check-package.sh` no perfil local. Para uma entrega, registre os dois digests OCI da mesma revisão, prepare e teste as migrações, valide a configuração efetiva do Compose e ensaie a implantação em homologação. Preserve o par de digests imediatamente anterior com esquema compatível para reversão. A identidade TLS do ensaio e as chaves do provedor local são descartáveis.
 
 
 O VOD local serve à homologação com mídia sintética. A seleção e a operação do fornecedor, custos externos, dispositivos físicos, CDN, testes de escala, plano de retenção e restauração entre hosts continuam fora da rodada local.
+
+## Controle editorial de exibição
+
+O fluxo simplificado substitui a aprovação de direitos descrita no plano original. O Cine verifica a disponibilidade técnica, o papel de quem publica e as retiradas. A equipe editorial controla os prazos fora da aplicação. Não há bloqueio automático por data de licença ou território.
+
+1. Antes de usar **Salvar e Publicar**, confira a versão do vídeo, da arte e das legendas, a autorização, os territórios e as datas. Guarde os comprovantes em local restrito e registre a referência interna em Observações. Para revisão técnica manual, faça o envio com uma conta de editor e só publique após a conferência.
+2. Registre o vencimento e o responsável no calendário operacional. Se a exibição depender de restrição territorial, confirme que o fornecedor aplica essa restrição antes de publicar.
+3. Antes do vencimento ou ao receber uma revogação, retire a obra, o episódio ou a legenda. Cancele os envios ainda agendados, verifique a indisponibilidade na ficha pública e registre a conferência.
+4. Em instalações anteriores à remoção do fluxo de direitos, preserve uma cópia do banco e exporte o histórico e os prazos antes de migrar. A migração de 18/12 remove esses dados.
 
 ## Ficha da obra
 
@@ -41,11 +50,13 @@ Escolha as categorias na ficha, anexe a capa em PNG, JPEG ou WebP de até 768 Ki
 
 Com `compose.vod-large.yaml`, o VOD local aceita até 20 GiB por arquivo em partes de 8 MiB. Defina `CINE_VOD_UPLOAD_MAX_BYTES` para ajustar o limite em bytes. O provedor verifica o espaço livre para guardar o original e gerar a versão de reprodução antes de aceitar o envio.
 
-O provedor comunica que o vídeo está pronto assim que termina a versão principal. A qualidade leve é gerada depois, enquanto o provedor já pode receber o próximo arquivo. A geração das versões de vídeo segue uma por vez para respeitar os recursos do ambiente local.
+O provedor comunica que o vídeo está pronto assim que termina a versão principal. A qualidade leve é gerada depois, enquanto o provedor já pode receber o próximo arquivo. A geração das versões de vídeo segue uma por vez para respeitar os recursos do ambiente local. No perfil com armazenamento persistente, o provedor retoma as conversões interrompidas ao iniciar. Um original ausente resulta em falha. Partes ainda incompletas não entram em conversão.
+
+Cada episódio pode ter um agendamento. Um novo pedido para o mesmo episódio substitui o anterior. Troque a capa depois que os agendamentos da série terminarem. Salvar alterações compartilhadas sem publicar invalida os agendamentos anteriores. **Cancelar envio** interrompe o acompanhamento e a publicação da versão no Cine. O provedor pode terminar um trabalho já iniciado. Para recomeçar, anexe o arquivo novamente. Reservas sem pedido de autorização expiram após 24 horas com o reconciliador ativo.
 
 Se o vídeo ainda estiver em processamento, a publicação ocorre automaticamente quando ele estiver pronto e a ficha reunir os requisitos. A rota `/art/{version}` entrega a capa selecionada com `Cache-Control: private, no-store`. **Retirar publicação** bloqueia a obra no catálogo e encerra novas entregas de mídia.
 
-Envie as legendas separadamente em WebVTT. O Cine armazena as legendas junto com o catálogo e entrega a faixa em `/captions/{version}/pt-BR.vtt` com assinatura temporária. Omita a consulta desse caminho dos logs da borda. A retirada da faixa ou do vídeo bloqueia novas entregas.
+Na ficha, abra **Legendas em português**, confira o episódio e o nome do arquivo e envie o WebVTT de até 256 KiB com a origem. O editor pode substituir a faixa e o publicador pode retirá-la. A retirada é definitiva para essa versão do vídeo. O player renova a autorização da legenda ao ativá-la após uma pausa longa. O Cine armazena as legendas junto com o catálogo e entrega a faixa em `/captions/{version}/pt-BR.vtt` com assinatura temporária. Omita a consulta desse caminho dos logs da borda. A retirada da faixa ou do vídeo bloqueia novas entregas.
 
 ## Contrato do gateway de produção
 

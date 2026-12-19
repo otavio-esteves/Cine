@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Vite;
 use Illuminate\Support\ServiceProvider;
+use PDO;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -16,6 +17,15 @@ class AppServiceProvider extends ServiceProvider
             'database.connections.pgsql.sslmode' => config('cine.pgsql_sslmode'),
             'database.connections.pgsql.sslrootcert' => config('cine.pgsql_sslrootcert'),
         ]);
+
+        // Reuse local reads within each FPM worker. Writes and transactions keep a separate connection.
+        if ($this->app->environment('local') && PHP_SAPI === 'fpm-fcgi') {
+            config([
+                'database.connections.pgsql.read' => ['options' => [PDO::ATTR_PERSISTENT => true]],
+                'database.connections.pgsql.write' => [],
+                'database.connections.pgsql.sticky' => true,
+            ]);
+        }
 
         RateLimiter::for('catalog-search', fn (Request $request) => $request->routeIs('catalog.search', 'catalog.suggestions') || $request->query->has('q')
             ? Limit::perMinute(90)->by((string) $request->ip())

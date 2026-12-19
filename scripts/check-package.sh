@@ -6,6 +6,15 @@ for service in app web; do
     container_id=$("${compose[@]}" ps -q "$service")
     [[ -n $container_id ]]
     image_id=$(docker container inspect "$container_id" --format '{{.Image}}')
+    if [[ $service == app ]]; then
+        for process in worker scheduler; do
+            process_id=$("${compose[@]}" ps -q "$process")
+            [[ -n $process_id && $(docker container inspect "$process_id" --format '{{.Image}}') == "$image_id" ]] || {
+                printf 'O serviço %s precisa estar ativo e usar a mesma imagem de app.\n' "$process" >&2
+                exit 1
+            }
+        done
+    fi
     printf '%s · %s\n' "$service" "$image_id"
     [[ $(docker container inspect "$container_id" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}') == "$CINE_REVISION" ]]
 

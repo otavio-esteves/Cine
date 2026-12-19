@@ -50,20 +50,25 @@ final class CatalogController
         };
         $categories = DB::table('categories')->orderBy('categories.name');
         if ($home) {
-            $titles = $results->limit(24)->get();
-            $highlights = $sort === 'selection' ? $titles->take(8) : $this->featuredOrder(clone $eligible)->limit(8)->get();
-            $collectionArt = $this->featuredOrder(clone $eligible)
-                ->join('category_title', 'category_title.title_id', '=', 'titles.id')
-                ->whereColumn('category_title.category_id', 'categories.id')
-                ->select('titles.active_art_id as art_id')->limit(1);
+            $cards = ['titles.id', 'legacy_id', 'slug', 'name', 'type', 'year', 'duration_seconds',
+                'active_art_id', 'synopsis', 'classification'];
+            $titles = $results->limit(24)->get($cards);
+            $highlights = $sort === 'selection' ? $titles->take(8) : $this->featuredOrder(clone $eligible)->limit(8)->get($cards);
 
-            return view('catalog.home', [
-                'highlights' => $highlights,
-                'titles' => $titles,
-                'shorts' => $this->featuredOrder(clone $eligible)->where('titles.type', 'film')
-                    ->where('titles.duration_seconds', '<=', 40 * 60)->limit(18)->get(),
-                'collections' => $categories->joinLateral($collectionArt, 'collection_art')->limit(8)->get(['categories.*', 'collection_art.art_id']),
-            ]);
+            // Reuse the selection only if the complete catalog fits on this page.
+            $complete = $titles->count() < 24;
+            $shorts = $complete && $sort === 'selection'
+                ? $titles->where('type', 'film')->whereNotNull('duration_seconds')->where('duration_seconds', '<=', 2400)->take(18)
+                : $this->featuredOrder(clone $eligible)->where('titles.type', 'film')
+                    ->where('titles.duration_seconds', '<=', 2400)->limit(18)->get($cards);
+
+            $art = $complete ? DB::table('titles')->whereIn('titles.id', $titles->pluck('id')) : clone $eligible;
+            $collections = $this->featuredOrder($art->join('category_title', 'category_title.title_id', '=', 'titles.id')
+                ->join('categories', 'categories.id', '=', 'category_title.category_id')
+                ->distinct('categories.name', 'categories.id')->orderBy('categories.name')->orderBy('categories.id'))
+                ->limit(8)->get(['categories.*', 'titles.active_art_id as art_id']);
+
+            return view('catalog.home', compact('highlights', 'titles', 'shorts', 'collections'));
         }
 
         $titles = $results->paginate(24)->appends($request->only('q', 'category', 'sort'));

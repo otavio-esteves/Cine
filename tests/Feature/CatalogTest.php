@@ -118,3 +118,33 @@ it('exibe créditos sem função sem acrescentar um separador vazio', function (
     $response = $this->get('/title/estacao-das-orquideas')->assertOk();
     expect($response->getContent())->toMatch('/<li>\s*Telecine\s*<\/li>/u');
 });
+
+it('mantém curtas e coleções elegíveis mesmo fora dos 24 destaques', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $title = DB::table('titles')->where('id', AuditCatalogSeeder::FILM)->first();
+    $this->get('/')->assertOk()->assertSee('Curtas para assistir')->assertSee('Ficção');
+    DB::table('titles')->where('id', $title->id)->update(['highlight_rank' => 99]);
+    $cover = DB::table('art_contents')->where('version_id', $title->active_art_id)->first();
+    for ($rank = 3; $rank <= 25; $rank++) {
+        $id = (string) Str::uuid();
+        $image = (string) Str::uuid();
+        $video = (string) Str::uuid();
+        DB::table('titles')->insert([
+            'id' => $id, 'slug' => "filme-$rank", 'name' => "Filme $rank", 'search_name' => "filme $rank",
+            'type' => 'film', 'highlight_rank' => $rank, 'published_at' => now(),
+        ]);
+        foreach (['art' => $image, 'video' => $video] as $kind => $version) {
+            DB::table('media_versions')->insert([
+                'id' => $version, 'title_id' => $id, 'kind' => $kind, 'provider' => 'audit',
+                'source_ref' => "teste-$rank", 'state' => 'ready',
+            ]);
+        }
+        DB::table('art_contents')->insert(['version_id' => $image, 'mime_type' => $cover->mime_type, 'encoded' => $cover->encoded]);
+        DB::table('titles')->where('id', $id)->update(['active_art_id' => $image, 'active_video_id' => $video]);
+    }
+
+    $response = $this->get('/')->assertOk();
+    expect($response->viewData('titles')->pluck('id'))->not->toContain($title->id);
+    expect($response->viewData('shorts')->pluck('id')->all())->toBe([$title->id]);
+    expect($response->viewData('collections')->pluck('art_id'))->toContain($title->active_art_id);
+});

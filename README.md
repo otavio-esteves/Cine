@@ -1,6 +1,6 @@
 # Cine
 
-Aplicação de vídeo sob demanda em desenvolvimento. O Cine inclui catálogo, busca, lista local, painel editorial e reprodução HLS. O perfil de auditoria usa mídia sintética e a configuração de produção aceita um gateway HTTPS. O catálogo começa vazio e exibe as obras que passam pelas regras de publicação e direitos. [Plano de desenvolvimento](docs/Cine_Plano_de_Desenvolvimento_v1.1.md) · [Auditorias por marco](docs/auditoria-m1-m4.md) · [Evidências da CINE-001](docs/cine-001.md)
+Aplicação de vídeo sob demanda em desenvolvimento. O Cine inclui catálogo, busca, lista local, painel editorial e reprodução HLS. O perfil de auditoria usa mídia sintética e a configuração de produção aceita um gateway HTTPS. O catálogo começa vazio e exibe obras publicadas com mídia disponível. A equipe editorial confere as autorizações e acompanha os vencimentos fora do sistema, conforme o [procedimento de publicação](docs/operacao-local.md#controle-editorial-de-exibição). [Plano de desenvolvimento](docs/Cine_Plano_de_Desenvolvimento_v1.1.md) · [Auditorias por marco](docs/auditoria-m1-m4.md) · [Evidências da CINE-001](docs/cine-001.md)
 
 ## Instalação local
 
@@ -22,7 +22,7 @@ Para editar o CSS com Vite, rode `CINE_UID=$(id -u) CINE_GID=$(id -g) docker com
 
 ## Verificação integrada
 
-Os testes PHP executam contra o PostgreSQL descartável do perfil `test`, que usa outra rede e um volume temporário. A regressão HTTP usa a URL explícita `http://web:8080` na rede do Compose. A sonda local verifica a revisão incorporada ao build e um valor lido do PostgreSQL. O Chromium verifica a página Blade e o CSS do Vite.
+Os testes PHP executam contra o PostgreSQL descartável do perfil `test`, que usa outra rede e um volume temporário. A regressão HTTP usa a URL explícita `http://web:8080` na rede do Compose. A sonda local verifica a revisão incorporada ao build e um valor lido do PostgreSQL. O Chromium verifica a página Blade e o CSS do Vite. A verificação do pacote também confere se a aplicação, o worker e o agendador usam a mesma imagem.
 
 ```bash
 bash scripts/check-package.sh
