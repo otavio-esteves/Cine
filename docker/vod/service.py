@@ -384,6 +384,29 @@ def finish(root, source):
         add_light_variant(root)
 
 
+def interrupted_uploads():
+    # Only a fully received original can enter processing. Leave partial uploads alone.
+    for root in sorted(ROOT.iterdir()):
+        if asset(root.name) is None or not root.is_dir() or root.is_symlink():
+            continue
+        try:
+            if status(root)["state"] == "processing":
+                yield root
+        except (OSError, ValueError, KeyError) as error:
+            print(f"Estado indisponível para {root.name}: {error}", file=sys.stderr)
+
+
+def resume_uploads(roots):
+    for root in roots:
+        source = existing_original(root)
+        WORKER.acquire()
+        try:
+            finish(root, source)
+        except Exception as error:
+            # finish releases WORKER even when the disk cannot record the failure.
+            print(f"Falha na retomada de {root.name}: {error}", file=sys.stderr)
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_args):
         pass  # Authorization material lives in the local delivery path.
@@ -630,4 +653,8 @@ if __name__ == "__main__":
     elif len(sys.argv) > 1 and sys.argv[1] == "prepare-full":
         prepare_existing_full_playback(sys.argv[2:])
     else:
-        ThreadingHTTPServer(("0.0.0.0", 8099), Handler).serve_forever()
+        with ThreadingHTTPServer(("0.0.0.0", 8099), Handler) as server:
+            interrupted = list(interrupted_uploads())
+            if interrupted:
+                threading.Thread(target=resume_uploads, args=(interrupted,), daemon=True).start()
+            server.serve_forever()

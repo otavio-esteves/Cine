@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import console from 'node:console';
 import { readFileSync } from 'node:fs';
 import { env } from 'node:process';
@@ -124,6 +125,17 @@ test('envia MP4 e MKV, reproduz HLS, carrega WebVTT e encerra entregas após ret
         const mkvVersion = new URL(operator.url()).searchParams.get('envio');
         assert.ok(mkvVersion);
         assert.equal(await operator.getByRole('button', { name: 'Atualizar publicação' }).count(), 0);
+        const captionsPanel = operator.locator('[data-caption-version="' + mkvVersion + '"]');
+        await operator.getByText('Legendas em português', { exact: true }).click();
+        for (const action of ['Enviar legenda', 'Substituir legenda']) {
+            await captionsPanel.locator('[name="captions"]').setInputFiles({
+                name: 'exemplo.vtt', mimeType: 'text/vtt',
+                buffer: Buffer.from(`WEBVTT\n\n00:00:00.000 --> 00:00:03.000\n${action}\n`),
+            });
+            await captionsPanel.getByLabel('Origem da legenda').fill('Exemplo sintético');
+            await captionsPanel.getByRole('button', { name: action }).click();
+            await captionsPanel.getByText('Legenda disponível', { exact: false }).waitFor();
+        }
         const authorize = `/playback/${mkvVersion}/authorize`;
         const [mkvAuthorization] = await Promise.all([
             viewer.waitForResponse(response => response.url().endsWith(authorize)),
@@ -135,9 +147,14 @@ test('envia MP4 e MKV, reproduz HLS, carrega WebVTT e encerra entregas após ret
         await viewer.waitForFunction(() => globalThis.document.querySelector('video').currentTime > 0.2);
 
         const csrf = await viewer.locator('meta[name="csrf-token"]').getAttribute('content');
+        await viewer.getByRole('button', { name: 'Legendas' }).click();
+        await viewer.waitForFunction(() => globalThis.document.querySelector('video').textTracks[0]?.cues?.[0]?.text === 'Substituir legenda');
+        await captionsPanel.getByRole('button', { name: 'Retirar legenda desta versão' }).click();
+        await captionsPanel.getByText(/Legenda retirada/).waitFor();
         const renewed = await viewer.request.post(authorize, { headers: { 'X-CSRF-TOKEN': csrf } });
         assert.equal(renewed.status(), 200);
         const liveTicket = await renewed.json();
+        assert.deepEqual(liveTicket.tracks, []);
         assert.equal((await viewer.request.get(liveTicket.url)).status(), 200);
         const started = globalThis.performance.now();
         await operator.getByRole('button', { name: 'Retirar publicação' }).click();
@@ -256,6 +273,31 @@ test('renova a reprodução nativa e troca a qualidade preservando posição e p
         assert.match(await video.getAttribute('data-source-url'), /\/leve\.m3u8$/);
         assert.deepEqual(await video.evaluate(element => [element.paused, element.currentTime]), [true, 2]);
         assert.equal(authorizations, 2);
+    } finally {
+        await browser.close();
+    }
+});
+
+test('renova a legenda após pausa longa e informa falha da faixa', { timeout: 30000 }, async () => {
+    const browser = await chromium.launch();
+    try {
+        const page = await browser.newPage({ baseURL: env.CINE_CATALOG_AUDIT_URL });
+        let authorizations = 0;
+        page.on('request', request => { if (request.url().endsWith('/authorize')) authorizations++; });
+        await page.goto('/watch/relogio-de-papel/episodes/10000000-0000-4000-8000-000000000003');
+        await page.waitForFunction(() => globalThis.document.querySelector('video').currentTime > 0.2);
+        await page.getByRole('button', { name: 'Pausar', exact: true }).click();
+        const button = page.getByRole('button', { name: 'Legendas' });
+        await page.clock.setFixedTime(new Date(Date.now() + 130000));
+        await button.click();
+        await page.waitForFunction(() => globalThis.document.querySelector('video').textTracks[0]?.cues?.length > 0);
+        assert.equal(authorizations, 2);
+        assert.equal(await page.locator('video').evaluate(video => video.paused), true);
+        await button.click();
+        await page.route('**/captions/**', route => route.fulfill({ status: 403, body: '' }));
+        await button.click();
+        await page.getByText('Legenda indisponível. Tente ativá-la novamente.').waitFor();
+        assert.equal(await button.getAttribute('aria-pressed'), 'false');
     } finally {
         await browser.close();
     }

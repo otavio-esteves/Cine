@@ -30,6 +30,7 @@ function init(player) {
     let request;
     let version;
     let expires = 0;
+    let captionExpiry = 0;
     let lastSave = 0;
     let resume = null;
     let sourceReady = false;
@@ -80,6 +81,8 @@ function init(player) {
         quality.replaceChildren(new globalThis.Option('Automática', '-1'));
         qualityLabel.hidden = true;
         captions.hidden = true;
+        captions.disabled = false;
+        captions.setAttribute('aria-pressed', 'false');
         video.load();
     }
 
@@ -132,6 +135,40 @@ function init(player) {
         }
     }
 
+    async function authorizePlayback(attempt) {
+        const response = await globalThis.fetch(authorize, {
+            method: 'POST', credentials: 'same-origin', signal: attempt.signal,
+            headers: { Accept: 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content },
+        });
+        if (!response.ok) throw new Error('Acesso recusado');
+        return response.json();
+    }
+
+    function captionError() {
+        const element = video.querySelector('track');
+        if (element) element.track.mode = 'disabled';
+        captionExpiry = 0;
+        captions.setAttribute('aria-pressed', 'false');
+        status.textContent = 'Legenda indisponível. Tente ativá-la novamente.';
+    }
+
+    function installCaptions(authorization, enabled) {
+        const item = authorization.tracks[0];
+        const track = document.createElement('track');
+        track.kind = 'captions';
+        track.label = item.label;
+        track.srclang = item.language;
+        track.src = deliveryUrl(item.url, '/captions/');
+        track.default = enabled;
+        captionExpiry = Date.parse(authorization.expiresAt);
+        track.addEventListener('error', () => {
+            if (track.parentNode === video) captionError();
+        });
+        video.querySelector('track')?.remove();
+        video.append(track);
+        track.track.mode = enabled ? 'showing' : 'disabled';
+    }
+
     async function load(play, allowMuted = false) {
         cleanup();
         playWanted = play;
@@ -141,24 +178,13 @@ function init(player) {
         const attempt = new globalThis.AbortController();
         request = attempt;
         try {
-            const response = await globalThis.fetch(authorize, {
-                method: 'POST', credentials: 'same-origin', signal: attempt.signal,
-                headers: { Accept: 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content },
-            });
-            if (!response.ok) throw new Error('Acesso recusado');
-            const authorization = await response.json();
+            const authorization = await authorizePlayback(attempt);
             if (attempt.signal.aborted) return;
             version = authorization.versionId;
             expires = Date.parse(authorization.expiresAt);
             const url = deliveryUrl(authorization.url, '/vod/play/');
-            for (const item of authorization.tracks) {
-                const track = document.createElement('track');
-                track.kind = 'captions';
-                track.label = item.label;
-                track.srclang = item.language;
-                track.src = deliveryUrl(item.url, '/captions/');
-                track.default = readLocal('captions', playbackDefaults.captions) === true;
-                video.append(track);
+            if (authorization.tracks.length) {
+                installCaptions(authorization, readLocal('captions', playbackDefaults.captions) === true);
             }
             if (video.canPlayType('application/vnd.apple.mpegurl')) {
                 const levels = await nativeQualities(url, attempt.signal);
@@ -259,10 +285,35 @@ function init(player) {
             video.muted = false;
         } else video.muted = !video.muted;
     };
-    const changeCaptions = () => {
-        if (!video.textTracks.length) return;
-        const enabled = Array.from(video.textTracks).some(track => track.mode === 'showing');
-        video.textTracks[0].mode = enabled ? 'hidden' : 'showing';
+    const changeCaptions = async () => {
+        const track = video.querySelector('track');
+        if (!track || captions.disabled) return;
+        status.textContent = '';
+        if (track.track.mode === 'showing') {
+            track.track.mode = 'hidden';
+            return;
+        }
+        if (Date.now() < captionExpiry - 5000) {
+            track.track.mode = 'showing';
+            return;
+        }
+        const attempt = request;
+        captions.disabled = true;
+        try {
+            const fresh = await authorizePlayback(attempt);
+            if (attempt.signal.aborted) return;
+            if (fresh.versionId !== version || !fresh.tracks.length) {
+                captionError();
+                captions.hidden = true;
+                track.remove();
+                return;
+            }
+            installCaptions(fresh, true);
+        } catch {
+            if (!attempt.signal.aborted) captionError();
+        } finally {
+            if (!attempt.signal.aborted) captions.disabled = false;
+        }
     };
     const changeFullscreen = () => {
         if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
