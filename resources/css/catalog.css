@@ -326,7 +326,6 @@ dialog[open] { animation: dialog-in .25s var(--ease) both; }
 .player-heading, .player-controls { transition: opacity .2s ease, visibility 0s; }
 .player-stage[data-controls-idle] :is(.player-heading,.player-controls) { opacity: 0; visibility: hidden; transition-delay: 0s,.2s; }
 .player-stage[data-controls-idle] video { cursor: none; }
-.player-stage[data-controls-idle]:focus-visible { outline: none; }
 @media (prefers-reduced-motion: reduce) { .player-stage[data-controls-idle] :is(.player-heading,.player-controls) { transition: none; } }
 .player-timeline { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; }
 .player-timeline .player-range { flex: 1; width: 0; }

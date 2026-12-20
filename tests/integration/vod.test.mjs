@@ -352,9 +352,15 @@ test('abre o episódio pelo card e oculta os controles até haver outra interaç
         await controls.waitFor();
         assert.equal(await video.evaluate(element => element.paused), false);
         await controls.waitFor({ state: 'hidden', timeout: 7000 });
+        await video.evaluate(element => { element.currentTime = 0; });
         await page.keyboard.press('Tab');
         await controls.waitFor();
-        await page.getByRole('button', { name: 'Pausar', exact: true }).click();
+        const pause = page.getByRole('button', { name: 'Pausar', exact: true });
+        await page.keyboard.press('Tab');
+        await pause.and(page.locator(':focus-visible')).waitFor();
+        await page.waitForTimeout(3700);
+        assert.equal(await pause.and(page.locator(':focus-visible')).count(), 1);
+        await page.keyboard.press('Space');
         assert.equal(await video.evaluate(element => element.paused), true);
     } finally {
         await browser.close();

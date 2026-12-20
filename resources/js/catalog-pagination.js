@@ -58,6 +58,7 @@ export function initCatalogPagination(document, initialize, recycle) {
 
         observer.unobserve(status);
         controller = new globalThis.AbortController();
+        const timeout = globalThis.setTimeout(() => controller.abort(new Error('Prazo de carregamento excedido')), 8000);
         list.setAttribute('aria-busy', 'true');
         status.textContent = 'Carregando mais…';
         pending = appendPage(controller.signal).catch(error => {
@@ -66,6 +67,7 @@ export function initCatalogPagination(document, initialize, recycle) {
             fallback.hidden = false;
             status.textContent = 'Não foi possível carregar mais itens automaticamente.';
         }).finally(() => {
+            globalThis.clearTimeout(timeout);
             controller = null;
             pending = null;
             list.removeAttribute('aria-busy');

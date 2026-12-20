@@ -124,11 +124,13 @@ function init(player) {
         if (chrome.hidden || !playWanted || video.paused || player.hasAttribute('data-controls-idle')) return;
         controlsTimer = globalThis.setTimeout(() => {
             if (video.paused || !playWanted) return;
-            if (chrome.querySelector(activeControls)) {
+            const focused = document.activeElement;
+            if (chrome.querySelector(activeControls)
+                || ((heading.contains(focused) || chrome.contains(focused)) && focused.matches(':focus-visible'))) {
                 scheduleControlsHide();
                 return;
             }
-            if (heading.contains(document.activeElement) || chrome.contains(document.activeElement)) {
+            if (heading.contains(focused) || chrome.contains(focused)) {
                 player.focus({ preventScroll: true });
             }
             settings.open = false;
