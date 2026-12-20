@@ -9,6 +9,33 @@ use stdClass;
 
 final class Reconcile
 {
+    /** @return array{updated: int, unavailable: int, errors: int} */
+    public function backfillDurations(VodGateway $vod): array
+    {
+        $counts = ['updated' => 0, 'unavailable' => 0, 'errors' => 0];
+        $versions = DB::table('media_versions')->where('kind', 'video')->where('provider', $vod->provider())
+            ->where('state', 'ready')->whereNull('duration_seconds')->select(['id', 'sha256'])->lazyById();
+        foreach ($versions as $version) {
+            try {
+                $status = $vod->status($version->id);
+            } catch (\RuntimeException) {
+                $counts['errors']++;
+
+                continue;
+            }
+            if (! isset($status['duration_seconds']) || ($version->sha256 !== null && $status['sha256'] !== $version->sha256)) {
+                $counts['unavailable']++;
+
+                continue;
+            }
+            $counts['updated'] += DB::table('media_versions')->where('id', $version->id)->where('state', 'ready')
+                ->whereNull('duration_seconds')->where('sha256', $version->sha256)
+                ->update(['duration_seconds' => $status['duration_seconds']]);
+        }
+
+        return $counts;
+    }
+
     public function run(VodGateway $vod): void
     {
         if (! $vod->enabled() || config('cine.restore_mode')) {
@@ -55,7 +82,7 @@ final class Reconcile
         }
     }
 
-    /** @param array{state: string, sha256?: string} $status */
+    /** @param array{state: string, sha256?: string, duration_seconds?: int} $status */
     private function complete(stdClass $attempt, \DateTimeInterface $nextAttempt, array $status): void
     {
         DB::transaction(function () use ($attempt, $nextAttempt, $status): void {
@@ -73,7 +100,12 @@ final class Reconcile
                 return;
             }
             $updated = DB::table('media_versions')->where('id', $version->id)->where('state', 'uploading')
-                ->update(['state' => $status['state'] === 'processed' ? 'ready' : $status['state'], 'sha256' => $status['sha256'] ?? null, 'updated_at' => now()]);
+                ->update([
+                    'state' => $status['state'] === 'processed' ? 'ready' : $status['state'],
+                    'sha256' => $status['sha256'] ?? null,
+                    'duration_seconds' => $status['duration_seconds'] ?? null,
+                    'updated_at' => now(),
+                ]);
             DB::table('vod_events')->where('version_id', $version->id)->whereNull('processed_at')->update(['processed_at' => now()]);
             Audit::record(null, 'vod.'.$status['state'], $version->id);
             if ($title !== null) {

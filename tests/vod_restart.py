@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as temporary:
     (partial / "upload.part").touch()
 
     service.resume_uploads(list(service.interrupted_uploads()))
-    assert service.status(interrupted) == {"state": "processed", "sha256": checksum}
+    assert service.status(interrupted) == {"state": "processed", "sha256": checksum, "duration_seconds": 8}
     assert (interrupted / "full/index.m3u8").is_file()
     assert service.status(missing)["state"] == "failed"
     assert service.status(partial)["state"] == "waiting"

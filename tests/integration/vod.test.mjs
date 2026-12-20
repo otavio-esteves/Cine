@@ -187,6 +187,10 @@ test('envia MP4 e MKV, reproduz HLS, carrega WebVTT e encerra entregas após ret
                 progress = await (await operator.request.get(endpoint)).json();
             }
             assert.equal(progress.state, 'ready');
+            const channel = await viewer.request.get('/tv', { headers: { Accept: 'application/json' } });
+            assert.equal(channel.status(), 200);
+            const { position, remaining } = await channel.json();
+            assert.ok(Math.abs(position + remaining - 8) < 0.01);
             await toast.getByText('Obra publicada.', { exact: true }).waitFor({ timeout: 12000 });
             const box = await toast.boundingBox();
             assert.ok(box.y < 120 && operator.viewportSize().width - box.x - box.width <= 32);

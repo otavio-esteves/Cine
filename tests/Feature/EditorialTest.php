@@ -637,6 +637,35 @@ it('agenda a publicação no mesmo envio e consulta o progresso até o vídeo fi
     $this->get($save->json('destination'))->assertOk()->assertDontSee('data-editorial-toast', false);
 });
 
+it('usa a duração da versão publicada no curta e na programação da TV', function () {
+    $publisher = editorialUser(['editor', 'publisher']);
+    $this->actingAs($publisher)->withSession(['identity.version' => 1, 'identity.mfa' => [$publisher->id, 1]]);
+    $cover = file_get_contents(base_path('cine-fixtures/catalog-cover.png'));
+    $save = $this->post('/admin/upload', [
+        'name' => 'Curta sintético novo', 'slug' => 'curta-sintetico-novo', 'publish' => true,
+        'video_name' => 'curta.mp4', 'image' => UploadedFile::fake()->createWithContent('capa.png', $cover),
+    ], ['Accept' => 'application/json'])->assertOk();
+    $this->postJson($save->json('ticketUrl'))->assertOk();
+    Http::fake(['vod:8099/*' => Http::response([
+        'state' => 'processed', 'sha256' => str_repeat('a', 64), 'duration_seconds' => 90,
+    ])]);
+    app(Reconcile::class)->run(app(VodGateway::class));
+    $title = DB::table('titles')->where('slug', 'curta-sintetico-novo')->first();
+    $this->assertDatabaseHas('media_versions', ['id' => $title->active_video_id, 'duration_seconds' => 90]);
+    $this->get('/title/curta-sintetico-novo')->assertOk()->assertSee('1 min');
+    $this->get('/curtas')->assertOk()->assertSee('Curta sintético novo');
+    $this->getJson('/tv')->assertOk()->assertJsonPath('name', 'Curta sintético novo');
+
+    $replacement = (string) Str::uuid();
+    DB::table('media_versions')->insert([
+        'id' => $replacement, 'title_id' => $title->id, 'kind' => 'video', 'provider' => 'local',
+        'state' => 'ready', 'source_ref' => 'longa.mp4', 'duration_seconds' => 2700,
+    ]);
+    $this->post("/admin/titles/{$title->id}/publish", ['revision' => $title->revision, 'video' => $replacement])->assertRedirect();
+    $this->get('/curtas')->assertOk()->assertDontSee('Curta sintético novo');
+    $this->get('/title/curta-sintetico-novo')->assertOk()->assertSee('45 min');
+});
+
 it('mantém a edição e o envio de novas versões de obras e episódios pelo mesmo formulário', function () {
     $this->seed(AuditCatalogSeeder::class);
     $editor = editorialUser(['editor']);

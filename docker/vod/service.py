@@ -74,11 +74,13 @@ def asset(value):
         return None
 
 
-def stage(root, state, checksum=None, progress=None):
+def stage(root, state, checksum=None, progress=None, duration_seconds=None):
     temporary = root / "state.tmp"
     info = {"state": state, "sha256": checksum}
     if progress is not None:
         info["progress"] = progress
+    if duration_seconds is not None:
+        info["duration_seconds"] = duration_seconds
     temporary.write_text(json.dumps(info))
     temporary.replace(root / "state.json")
 
@@ -549,6 +551,18 @@ def preview(root, source, progress=None):
     )
 
 
+def playback_duration(root):
+    playlist = root / "full" / "index.m3u8"
+    try:
+        text = (playlist if playlist.is_file() else root / "large.m3u8").read_text()
+    except (OSError, UnicodeError):
+        return None
+    if "#EXT-X-ENDLIST" not in text:
+        return None
+    duration = sum(float(value) for value in re.findall(r"(?m)^#EXTINF:([0-9]+(?:\.[0-9]+)?),", text))
+    return max(1, round(duration)) if 0 < duration <= 86400 else None
+
+
 def convert(root, source, progress=None):
     checksum = original_hash(source)
     if FULL_PLAYBACK:
@@ -556,7 +570,7 @@ def convert(root, source, progress=None):
         add_audio_renditions(root, source, (prepare_original_audio,))
     else:
         preview(root, source, progress)
-    stage(root, "processed", checksum)
+    stage(root, "processed", checksum, duration_seconds=playback_duration(root))
 
 
 def add_playback_variants(root):
@@ -687,7 +701,12 @@ class Handler(BaseHTTPRequestHandler):
             if root is None or not hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + KEY.decode()):
                 self.packet(404)
                 return
-            self.packet(200, json.dumps(status(root)).encode())
+            info = status(root)
+            if info["state"] == "processed" and "duration_seconds" not in info:
+                duration = playback_duration(root)
+                if duration is not None:
+                    info["duration_seconds"] = duration
+            self.packet(200, json.dumps(info).encode())
             return
         root = self.signed(parts, "play")
         if root is None:

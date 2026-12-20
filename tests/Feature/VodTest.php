@@ -28,6 +28,24 @@ it('transmite apenas filmes publicados e encontra a mesma posição ao sintoniza
     $this->getJson('/tv')->assertNotFound();
 });
 
+it('preenche a duração de uma versão existente e mantém o metadado editorial separado', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $version = AuditCatalogSeeder::VIDEO;
+    $checksum = str_repeat('b', 64);
+    DB::table('media_versions')->where('id', $version)->update(['provider' => 'local', 'sha256' => $checksum]);
+    Http::fake(["vod:8099/internal/status/$version" => Http::response([
+        'state' => 'processed', 'sha256' => $checksum, 'duration_seconds' => 2460,
+    ])]);
+
+    $this->artisan('cine:backfill-video-durations')->assertSuccessful();
+    $this->artisan('cine:backfill-video-durations')->assertSuccessful();
+    Http::assertSentCount(1);
+    $this->assertDatabaseHas('media_versions', ['id' => $version, 'duration_seconds' => 2460]);
+    $this->assertDatabaseHas('titles', ['id' => AuditCatalogSeeder::FILM, 'duration_seconds' => 30]);
+    $this->get('/curtas')->assertOk()->assertDontSee('Estação das Orquídeas');
+    $this->get('/title/estacao-das-orquideas')->assertOk()->assertSee('41 min');
+});
+
 it('emite autorização renovável e encerra catálogo, arte, vídeo e legendas ao retirar a obra', function () {
     $this->seed(AuditCatalogSeeder::class);
     $version = AuditCatalogSeeder::VIDEO;

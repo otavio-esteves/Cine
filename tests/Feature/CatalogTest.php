@@ -7,6 +7,26 @@ use Illuminate\Support\Str;
 
 uses(DatabaseTransactions::class);
 
+it('avalia cada provedor de vídeo independentemente da configuração dos outros', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $url = '/title/estacao-das-orquideas';
+
+    config(['cine.vod_enabled' => false, 'cine.embed_hosts' => []]);
+    $this->get($url)->assertNotFound();
+    config(['cine.embed_hosts' => ['player.example.invalid']]);
+    $this->get($url)->assertNotFound();
+    config(['cine.vod_enabled' => true]);
+    $this->get($url)->assertOk();
+
+    DB::table('media_versions')->where('id', AuditCatalogSeeder::VIDEO)->update([
+        'provider' => 'embed', 'source_ref' => 'https://player.example.invalid/film',
+    ]);
+    config(['cine.vod_enabled' => false]);
+    $this->get($url)->assertOk();
+    config(['cine.embed_hosts' => ['other.example.invalid']]);
+    $this->get($url)->assertNotFound();
+});
+
 it('mostra notas do IMDb somente na ficha e nos endereços de teste habilitados', function () {
     $this->seed(AuditCatalogSeeder::class);
     DB::table('titles')->where('id', AuditCatalogSeeder::FILM)->update(['imdb_id' => 'tt0000123', 'imdb_rating' => 8.7]);

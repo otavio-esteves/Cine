@@ -12,20 +12,19 @@ final class CinneTv
             return null;
         }
 
-        $programs = $catalog->titles()
-            ->join('media_versions as tv_video', 'tv_video.id', '=', 'titles.active_video_id')
-            ->where('titles.type', 'film')->where('titles.duration_seconds', '>', 0)
+        $programs = $catalog->withFilmVideo($catalog->titles())
+            ->whereIn('film_video.provider', $vod->providers())
+            ->where('titles.type', 'film')->whereRaw(Catalog::FILM_DURATION.' > 0')
             ->orderBy('titles.slug')->orderBy('titles.id')
-            ->get(['titles.*', 'tv_video.provider as tv_provider'])
-            ->filter(fn ($item) => $vod->supports($item->tv_provider))->values();
-        $rotation = (int) $programs->sum('duration_seconds');
+            ->select('titles.*')->selectRaw(Catalog::FILM_DURATION.' as playback_duration_seconds')->get();
+        $rotation = (int) $programs->sum('playback_duration_seconds');
         if ($rotation === 0) {
             return null;
         }
 
         $position = (now()->getTimestampMs() % ($rotation * 1000)) / 1000;
         foreach ($programs as $index => $title) {
-            $duration = (int) $title->duration_seconds;
+            $duration = (int) $title->playback_duration_seconds;
             if ($position < $duration) {
                 return [
                     'title' => $title,

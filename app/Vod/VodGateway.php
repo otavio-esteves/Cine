@@ -28,7 +28,13 @@ final class VodGateway
 
     public function supports(string $provider): bool
     {
-        return $provider === $this->provider() || ($provider === 'audit' && app()->environment('local', 'testing'));
+        return in_array($provider, $this->providers(), true);
+    }
+
+    /** @return list<string> */
+    public function providers(): array
+    {
+        return app()->environment('local', 'testing') ? [$this->provider(), 'audit'] : [$this->provider()];
     }
 
     public function uploadLimit(): int
@@ -61,7 +67,7 @@ final class VodGateway
             && hash_equals(hash_hmac('sha256', "$timestamp.$body", (string) config('cine.vod_event_key')), $signature);
     }
 
-    /** @return array{state: string, sha256?: string, progress?: int} */
+    /** @return array{state: string, sha256?: string, progress?: int, duration_seconds?: int} */
     public function status(string $id): array
     {
         if (! $this->enabled() || ! Str::isUuid($id)) {
@@ -77,7 +83,10 @@ final class VodGateway
         $state = $response->json('state');
         $hash = $response->json('sha256');
         if ($state === 'processed' && is_string($hash) && preg_match('/^[0-9a-f]{64}$/D', $hash)) {
-            return ['state' => $state, 'sha256' => $hash];
+            $duration = $response->json('duration_seconds');
+
+            return ['state' => $state, 'sha256' => $hash] + (is_int($duration) && $duration >= 1 && $duration <= 86400
+                ? ['duration_seconds' => $duration] : []);
         }
         if (in_array($state, ['waiting', 'processing', 'failed'], true)) {
             $progress = $response->json('progress');

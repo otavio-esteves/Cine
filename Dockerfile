@@ -77,7 +77,7 @@ COPY --from=php-prod-deps /app/vendor ./vendor
 COPY --from=php-prod-deps /app/bootstrap/cache ./bootstrap/cache
 USER www-data
 # Build environment-dependent caches in the container's private tmpfs on each start.
-CMD ["sh", "-ec", "umask 077; export APP_CONFIG_CACHE=/tmp/cine-config.php APP_ROUTES_CACHE=/tmp/cine-routes.php; php artisan config:cache; php artisan route:cache; exec php-fpm -F"]
+CMD ["sh", "-ec", "umask 077; export APP_CONFIG_CACHE=/tmp/cine-config.php APP_ROUTES_CACHE=/tmp/cine-routes.php; php artisan config:cache; php artisan route:cache; php artisan view:cache; exec php-fpm -F"]
 
 FROM nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce AS web
 ARG CINE_REVISION

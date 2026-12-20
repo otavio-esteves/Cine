@@ -17,14 +17,11 @@ final class AvailableMedia
                 ->whereExists(DB::table('art_contents')->selectRaw('1')->whereColumn('art_contents.version_id', 'media_versions.id'));
         }
 
-        $hosts = EmbeddedVideo::hosts();
+        $vod = app(VodGateway::class);
 
-        return $media->where(function (Builder $sources) use ($hosts): void {
-            if ($hosts === [] || app(VodGateway::class)->enabled()) {
-                $sources->where('provider', app()->environment('production') ? '=' : '!=',
-                    app()->environment('production') ? 'gateway' : EmbeddedVideo::PROVIDER);
-            }
-            foreach ($hosts as $host) {
+        return $media->where(function (Builder $sources) use ($vod): void {
+            $sources->whereIn('provider', $vod->enabled() ? $vod->providers() : []);
+            foreach (EmbeddedVideo::hosts() as $host) {
                 $sources->orWhere(fn (Builder $source) => $source->where('provider', EmbeddedVideo::PROVIDER)
                     ->where('source_ref', 'like', "https://$host/%"));
             }

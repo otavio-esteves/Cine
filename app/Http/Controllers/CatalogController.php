@@ -41,12 +41,23 @@ final class CatalogController
             'catalog.shorts' => 'Curtas',
             default => $term === '' ? 'Explorar' : 'Resultados da busca',
         };
-        $eligible = $catalog->visibleTitles();
+        if ($home) {
+            $landing = $feed->home($catalog, $sort);
+            $filmIds = $landing['highlights']->where('type', 'film')->pluck('id');
+            $playableFilms = ($catalog->previewEnabled() && $filmIds->isNotEmpty()
+                ? $catalog->titles()->whereIn('titles.id', $filmIds)->pluck('id')
+                : $filmIds)->flip();
 
+            return view('catalog.home', $landing + compact('playableFilms'));
+        }
+
+        $eligible = $catalog->visibleTitles();
+        $cardColumns = ['titles.id', 'legacy_id', 'slug', 'name', 'type', 'year', 'active_art_id'];
         $results = $this->matching(clone $eligible, $term)
             ->when($section === 'Filmes' || $section === 'Curtas', fn (Builder $query) => $query->where('titles.type', 'film'))
             ->when($section === 'Séries', fn (Builder $query) => $query->where('titles.type', 'series'))
-            ->when($section === 'Curtas', fn (Builder $query) => $query->where('titles.duration_seconds', '<=', 40 * 60))
+            ->when($section === 'Curtas', fn (Builder $query) => $catalog->withFilmVideo($query)
+                ->whereRaw(Catalog::FILM_DURATION.' <= ?', [2400]))
             ->when($category !== '', function (Builder $query) use ($category): void {
                 $query->whereExists(DB::table('category_title')->selectRaw('1')->join('categories', 'category_title.category_id', '=', 'categories.id')
                     ->whereColumn('category_title.title_id', 'titles.id')->where('categories.slug', $category));
@@ -57,30 +68,14 @@ final class CatalogController
             default => $this->featuredOrder($results),
         };
         $filters = $request->only('q', 'category', 'sort');
-        $cardColumns = ['titles.id', 'legacy_id', 'slug', 'name', 'type', 'year', 'active_art_id'];
-        if ($request->ajax() && ! $home) {
+        if ($request->ajax()) {
             $titles = $results->simplePaginate(24, $cardColumns)->appends($filters);
 
             return view('catalog.browse-items', compact('titles', 'section'));
         }
 
-        $categories = DB::table('categories')->orderBy('categories.name');
-        if ($home) {
-            $cards = ['titles.id', 'legacy_id', 'slug', 'name', 'type', 'year', 'duration_seconds',
-                'active_art_id', 'synopsis', 'classification'];
-            $highlights = $this->featuredOrder(clone $eligible)->limit(8)->get($cards);
-            $playableFilms = $catalog->titles()->whereIn('titles.id', $highlights->where('type', 'film')->pluck('id'))->pluck('id')->flip();
-            $shorts = $this->featuredOrder(clone $eligible)->where('titles.type', 'film')
-                ->where('titles.duration_seconds', '<=', 2400)->limit(18)->get($cards);
-            $collections = $feed->collections($eligible);
-
-            $timeline = $feed->page($catalog, 1, 0, $sort);
-
-            return view('catalog.home', compact('highlights', 'timeline', 'shorts', 'collections', 'playableFilms'));
-        }
-
         $titles = $results->paginate(24, $cardColumns)->appends($filters);
-        $categories = $categories->whereExists(DB::table('category_title')->selectRaw('1')
+        $categories = DB::table('categories')->orderBy('categories.name')->whereExists(DB::table('category_title')->selectRaw('1')
             ->whereColumn('category_title.category_id', 'categories.id')
             ->whereIn('category_title.title_id', (clone $eligible)->select('titles.id')))->get();
         $alternatives = null;
@@ -129,8 +124,10 @@ final class CatalogController
 
     public function show(Request $request, string $slug, Catalog $catalog): View
     {
-        $title = $catalog->visibleTitles()->where('titles.slug', $slug)->first();
+        $title = $catalog->withFilmVideo($catalog->visibleTitles())->where('titles.slug', $slug)
+            ->select('titles.*')->selectRaw(Catalog::FILM_DURATION.' as playback_duration_seconds')->first();
         abort_if($title === null, 404);
+        $title->duration_seconds = $title->playback_duration_seconds;
         $seasons = collect();
         $season = null;
         $episodes = null;

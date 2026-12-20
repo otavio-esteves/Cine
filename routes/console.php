@@ -115,6 +115,19 @@ Artisan::command('cine:reconcile-vod', function () {
 
 Schedule::command('cine:reconcile-vod')->everyMinute()->withoutOverlapping(5)->when(fn () => app(VodGateway::class)->enabled());
 
+Artisan::command('cine:backfill-video-durations', function () {
+    $vod = app(VodGateway::class);
+    if (! $vod->enabled() || config('cine.restore_mode')) {
+        $this->error('Execute com o provedor de vídeo habilitado e fora do modo de recuperação.');
+
+        return 1;
+    }
+    $counts = app(Reconcile::class)->backfillDurations($vod);
+    $this->info("Durações preenchidas: {$counts['updated']}. Duração indisponível: {$counts['unavailable']}. Erros de consulta: {$counts['errors']}.");
+
+    return $counts['errors'] === 0 ? 0 : 1;
+})->purpose('Preencher a duração das versões de vídeo já processadas');
+
 Artisan::command('cine:access-decisions', function () {
     foreach (app(RestoreDecisions::class)->export() as $event) {
         $this->output->writeln(json_encode($event, JSON_THROW_ON_ERROR), OutputInterface::OUTPUT_RAW);

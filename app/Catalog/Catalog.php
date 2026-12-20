@@ -10,6 +10,8 @@ use stdClass;
 
 final class Catalog
 {
+    public const FILM_DURATION = 'coalesce(film_video.duration_seconds, titles.duration_seconds)';
+
     private const LOCAL_HOSTS = ['localhost', '127.0.0.1', '::1', '[::1]'];
 
     public static function normalize(string $value): string
@@ -25,6 +27,11 @@ final class Catalog
     public function visibleTitles(): Builder
     {
         return $this->titleQuery($this->previewEnabled());
+    }
+
+    public function withFilmVideo(Builder $titles): Builder
+    {
+        return $titles->leftJoin('media_versions as film_video', 'film_video.id', '=', 'titles.active_video_id');
     }
 
     public function previewEnabled(): bool
