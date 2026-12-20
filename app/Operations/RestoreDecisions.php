@@ -11,6 +11,7 @@ final class RestoreDecisions
 {
     public const TYPES = [
         'media.withdrawn', 'captions.withdrawn', 'captions.submitted', 'identity.permissions_updated', 'title.published', 'title.withdrawn', 'title.deleted',
+        'vod.withdrawn_for_deletion', 'vod.files_deleted',
         'episode.published', 'episode.withdrawn', 'season.withdrawn', 'season.published',
         'identity.invite_consumed', 'identity.RecoveryCodeReplaced', 'identity.RecoveryCodesGenerated',
         'identity.TwoFactorAuthenticationEnabled', 'identity.TwoFactorAuthenticationConfirmed', 'identity.TwoFactorAuthenticationDisabled',
@@ -56,6 +57,8 @@ final class RestoreDecisions
             }
             match ($action) {
                 'media.withdrawn' => DB::table('media_versions')->where('id', $resource)->update(['state' => 'withdrawn']),
+                'vod.withdrawn_for_deletion', 'vod.files_deleted' => DB::table('media_versions')->where('id', $resource)
+                    ->where('kind', 'video')->update(['state' => 'withdrawn', 'updated_at' => now()]),
                 'captions.submitted' => DB::table('caption_tracks')->where('version_id', $resource)
                     ->whereNull('withdrawn_at')->update(['needs_review' => true]),
                 'captions.withdrawn' => DB::table('caption_tracks')->where('version_id', $resource)->update(['withdrawn_at' => now()]),

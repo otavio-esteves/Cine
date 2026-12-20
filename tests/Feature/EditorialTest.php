@@ -120,6 +120,7 @@ it('deleta arquivos sem vínculo e versões fora de uso após confirmação', fu
     DB::table('media_versions')->where('id', $inactive)->update(['state' => 'ready']);
     Http::assertNothingSent();
 
+    DB::beginTransaction();
     $this->delete(route('admin.storage.destroy', $orphan), ['confirm' => 1, 'sem_vinculo' => '1'])
         ->assertRedirect(route('admin.storage', ['sem_vinculo' => '1']))->assertSessionHas('status', 'Arquivos do vídeo deletados.');
     $this->delete(route('admin.storage.destroy', $inactive), ['confirm' => 1])->assertRedirect(route('admin.storage'));
@@ -128,6 +129,17 @@ it('deleta arquivos sem vínculo e versões fora de uso após confirmação', fu
     $this->assertDatabaseHas('titles', ['id' => AuditCatalogSeeder::FILM, 'active_video_id' => $active]);
     $this->assertDatabaseHas('media_versions', ['id' => $inactive, 'state' => 'withdrawn']);
     $this->assertDatabaseHas('audit_events', ['action' => 'vod.files_deleted', 'resource' => $orphan]);
+
+    $restore = app(RestoreDecisions::class);
+    $decisions = $restore->export()->where('resource', $inactive)->values()->all();
+    expect(array_column($decisions, 'action'))->toBe(['vod.withdrawn_for_deletion', 'vod.files_deleted']);
+    DB::rollBack();
+    $this->assertDatabaseHas('media_versions', ['id' => $inactive, 'state' => 'ready']);
+    foreach ([...$decisions, ...$decisions] as $decision) {
+        $restore->apply((array) $decision);
+    }
+    $this->assertDatabaseHas('media_versions', ['id' => $inactive, 'state' => 'withdrawn']);
+    $this->assertDatabaseHas('titles', ['id' => AuditCatalogSeeder::FILM, 'active_video_id' => $active]);
 });
 
 it('publica um player externo permitido e isola a incorporação da reprodução HLS', function () {
