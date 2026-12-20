@@ -9,6 +9,7 @@ export CINE_ENV_FILE="$audit_dir/.env"
 export COMPOSE_PROJECT_NAME="cine-audit-${audit_dir##*.}"
 COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME,,}
 export CINE_PORT=0
+export CINE_FRONT_INTERNAL=true
 source "$root/scripts/local-compose.sh"
 cp .env.example "$env_file"
 export CINE_AUDIT_PASSWORD
@@ -42,6 +43,25 @@ bash scripts/check-package.sh
     app php artisan db:seed --class=AuditCatalogSeeder --force
 "${audit_compose[@]}" build vod
 "${audit_compose[@]}" up -d --wait --wait-timeout 90 app web worker scheduler vod
+"${audit_compose[@]}" exec -T worker php artisan cine:queue-health
+"${audit_compose[@]}" stop redis
+"${audit_compose[@]}" exec -T vod python3 - <<'PY'
+import os
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+with urlopen(Request("http://web:8080/__cine/vod/allowed/10000000-0000-4000-8000-000000000004",
+                     headers={"Authorization": "Bearer " + os.environ["CINE_VOD_KEY"]}), timeout=10) as response:
+    assert response.status == 204 and "Set-Cookie" not in response.headers
+try:
+    urlopen("http://web:8080/", timeout=10)
+except HTTPError as error:
+    assert error.code == 503 and error.headers["Retry-After"] == "2"
+else:
+    raise AssertionError("A aplicação deveria sinalizar indisponibilidade do Redis.")
+print("Redis indisponível: página HTTP 503 e autorização privada HTTP 204.")
+PY
+"${audit_compose[@]}" up -d --wait --wait-timeout 30 redis
 "${audit_compose[@]}" run --rm --no-deps -e CINE_CATALOG_AUDIT_URL=http://web:8080 e2e node --test tests/integration/catalog.test.mjs
 "${audit_compose[@]}" exec -T vod python3 - < "$root/tests/vod_restart.py"
 "${audit_compose[@]}" exec -T vod python3 - < "$root/tests/vod_sync.py"

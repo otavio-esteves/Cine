@@ -20,7 +20,9 @@ GRANT UPDATE ON titles, episodes, media_versions, pending_publications, ingestio
 GRANT UPDATE (updated_at) ON users TO :"work_role";
 GRANT DELETE ON pending_publications TO :"work_role";
 GRANT INSERT (actor_id, action, resource, details, occurred_at) ON audit_events TO :"work_role";
+GRANT INSERT ON failed_jobs TO :"work_role";
+GRANT SELECT (id) ON failed_jobs TO :"work_role";
 GRANT SELECT (used_at), DELETE ON authenticator_steps TO :"work_role";
-GRANT USAGE ON SEQUENCE audit_events_id_seq TO :"work_role";
+GRANT USAGE ON SEQUENCE audit_events_id_seq, failed_jobs_id_seq TO :"work_role";
 
 COMMIT;

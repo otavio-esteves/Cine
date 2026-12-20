@@ -33,6 +33,8 @@ O segundo comando requer um checkout limpo e cria seu próprio projeto efêmero.
 
 Execute `bash scripts/audit-local.sh` para verificar catálogo, painel, mídia sintética, retirada, TLS, carga curta e recuperação. Consulte o [guia de homologação local](docs/operacao-local.md) e as [evidências por marco](docs/auditoria-m1-m4.md).
 
+O [relatório de consolidação técnica](docs/consolidacao-tecnica.md) registra os achados, os ensaios desta intervenção e as condições para homologação em produção.
+
 ## Protótipo histórico e inventário
 
 O HTML, o JavaScript e os arquivos que o protótipo usa estão em [`references/prototipo`](references/prototipo/). Os testes servem essa pasta em loopback, separada da aplicação Laravel. Com Node e Chromium instalados, execute `npm test` para verificar a cópia atual.
@@ -52,6 +54,8 @@ O inventário detalhado fica em `.local/inventory/`. A evidência compartilháve
 A configuração usa imagens da aplicação e do Nginx por digest, PostgreSQL e Redis gerenciados e uma porta de origem local para o proxy. Forneça `CINE_APP_REPOSITORY`, `CINE_WEB_REPOSITORY`, `CINE_APP_DIGEST` e `CINE_WEB_DIGEST` sem o prefixo `sha256:` nos campos de digest. Configure `CINE_PUBLIC_URL` com a URL pública HTTPS e preencha `APP_KEY`, `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, `REDIS_HOST` sem esquema, `REDIS_PORT` e `REDIS_PASSWORD` pela configuração protegida do ambiente. O PostgreSQL verifica o certificado com a cadeia de CAs do sistema. O Redis conecta por TLS.
 
 Configure `CINE_WORK_DB_USERNAME` e `CINE_WORK_DB_PASSWORD` para o processo de fila e o agendador. Use uma conta proprietária separada com `CINE_MIGRATION_DB_USERNAME` e `CINE_MIGRATION_DB_PASSWORD` no serviço pontual `migrate`. [Permissões e homologação da borda](docs/seguranca-implantacao.md)
+
+Use `docker compose exec worker php artisan cine:queue-health` com os mesmos arquivos Compose da implantação para coletar contagens da fila, falhas registradas e atraso na reconciliação. Aplique a migração de tarefas com falha e as permissões de execução antes de promover essa versão. [Monitoramento e recuperação](docs/seguranca-implantacao.md#disponibilidade-e-diagnóstico-de-incidentes)
 
 O proxy deve encaminhar o `Host` público e sobrescrever `X-Forwarded-Proto` e `X-Forwarded-For` com o esquema e o IP de cliente verificados pela borda. Informe em `CINE_TRUSTED_PROXIES` os IPs de origem que o Nginx do Cine registra ao receber conexões do proxy, separados por vírgula. A origem vista pelo Nginx pode ser o gateway da rede Docker. Restrinja a porta de origem ao caminho aprovado. O Vite usa `CINE_PUBLIC_URL` para os arquivos compilados. Valide o ingresso, o ciclo de migração e o release em homologação.
 

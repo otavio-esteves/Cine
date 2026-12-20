@@ -81,6 +81,16 @@ O `compose.production.yaml` configura a aplicação para esse contrato. O gatewa
 
 ## Perfil de carga
 
+Para medir a autorização PostgreSQL em um projeto de teste com a suíte encerrada, execute o comando abaixo a partir da raiz. Use o mesmo arquivo de ambiente e nome de projeto da instalação de teste. O script cria 2.500 obras sintéticas em uma transação desfeita no encerramento, aquece cada fluxo com 20 chamadas, mede 200 chamadas sequenciais por caso e imprime os planos com buffers. A medição abrange PHP e PostgreSQL na rede Compose.
+
+```bash
+docker compose --profile test run --rm --no-deps -T \
+  -v "$PWD/scripts/benchmark-playback.php:/tmp/benchmark-playback.php:ro" \
+  php-test php /tmp/benchmark-playback.php
+```
+
+Para uma comparação intercalada, monte também um arquivo PHP de referência e passe o caminho como argumento depois de `/tmp/benchmark-playback.php`. O arquivo deve retornar uma função que receba o ID da versão e o `Catalog` e devolva a versão consultada. O ensaio alterna a primeira implementação de cada par sobre os mesmos dados e a mesma conexão.
+
 O PHP-FPM inicia cinco processos e admite oito por padrão. Em homologação, ajuste `CINE_FPM_MAX_CHILDREN` a partir de cinco conforme memória disponível por processo, fila e CPU. O ensaio mantém a meta de p95 de 500 ms para 50 requisições HTTPS com cinco clientes simultâneos. Execute medições repetidas em host dedicado para caracterizar o desempenho do ambiente de produção.
 
 ## Importação de fichas legadas

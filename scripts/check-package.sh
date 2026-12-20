@@ -17,8 +17,14 @@ for service in app web; do
     fi
     printf '%s · %s\n' "$service" "$image_id"
     [[ $(docker container inspect "$container_id" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}') == "$CINE_REVISION" ]]
+    [[ $(docker container inspect "$container_id" --format '{{.HostConfig.ReadonlyRootfs}}') == true ]]
 
     "${compose[@]}" exec -T "$service" sh -ec '
+        test "$(id -u)" != 0
+        if command -v composer >/dev/null || command -v node >/dev/null; then
+            printf "Ferramenta de build no pacote de execução.\n" >&2
+            exit 1
+        fi
         for path in .env .git assets docs references tests node_modules index.html; do
             test ! -e "/app/$path" || { printf "Arquivo indevido: %s\n" "$path" >&2; exit 1; }
         done

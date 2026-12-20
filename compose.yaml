@@ -27,6 +27,7 @@ x-app-settings: &app-settings
     DB_USERNAME: ${DB_USERNAME:-cine}
     DB_PASSWORD: ${DB_PASSWORD:-}
     DB_SSLMODE: ${DB_SSLMODE:-prefer}
+    PGCONNECT_TIMEOUT: "3"
     REDIS_HOST: ${REDIS_HOST:-redis}
     REDIS_PORT: ${REDIS_PORT:-6379}
     REDIS_PASSWORD: ${REDIS_PASSWORD:-}
@@ -34,8 +35,10 @@ x-app-settings: &app-settings
     SESSION_DRIVER: redis
     SESSION_SECURE_COOKIE: ${SESSION_SECURE_COOKIE:-true}
     QUEUE_CONNECTION: redis
+    QUEUE_FAILED_DRIVER: database-uuids
     REDIS_QUEUE_RETRY_AFTER: "90"
     CINE_EMBED_HOSTS: ${CINE_EMBED_HOSTS:-}
+    CINE_LINK_HOSTS: ${CINE_LINK_HOSTS:-}
   networks: [data]
   healthcheck: &readiness
     test: [CMD, php, artisan, cine:ready]
@@ -91,5 +94,6 @@ services:
 
 networks:
   front:
+    internal: ${CINE_FRONT_INTERNAL:-false}
   data:
     internal: true

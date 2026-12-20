@@ -52,6 +52,7 @@ services:
       <<: *production-environment
       DB_CONNECTION: pgsql
       DB_PORT: ${DB_PORT:-5432}
+      PGCONNECT_TIMEOUT: "3"
       DB_USERNAME: ${CINE_MIGRATION_DB_USERNAME:-}
       DB_PASSWORD: ${CINE_MIGRATION_DB_PASSWORD:-}
       LOG_CHANNEL: stderr

@@ -9,6 +9,7 @@ jobs:
   prototype:
     name: Protótipo histórico
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     env:
       CINE_LEGACY_REVISION: 1d8e9e53948234285c36dba0a474981ac51f54c1
     steps:
@@ -49,6 +50,7 @@ jobs:
   integrated:
     name: Laravel, Nginx e PostgreSQL
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -99,9 +101,11 @@ jobs:
           DB_PASSWORD: placeholder-for-config-only
           CINE_WORK_DB_USERNAME: cine_work
           CINE_WORK_DB_PASSWORD: placeholder-for-config-only
+          CINE_MIGRATION_DB_USERNAME: cine_migrate
+          CINE_MIGRATION_DB_PASSWORD: placeholder-for-config-only
           REDIS_HOST: redis.invalid
           REDIS_PASSWORD: placeholder-for-config-only
-        run: docker compose -f compose.yaml -f compose.production.yaml config --quiet
+        run: docker compose -f compose.yaml -f compose.production.yaml --profile release config --quiet
       - name: Auditar catálogo, mídia local e recuperação
         shell: bash
         run: |

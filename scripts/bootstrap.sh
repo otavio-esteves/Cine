@@ -62,6 +62,10 @@ fi
 
 endpoint=$("${compose[@]}" exec -T web wget -qO- http://127.0.0.1:8080/__cine/verify)
 [[ $endpoint == *'"application":"cine-laravel"'* && $endpoint == *"\"revision\":\"$CINE_REVISION\""* && $endpoint == *'"database_marker":"cine-m0"'* ]]
-printf 'Cine em http://%s · revisão %s\n' "$("${compose[@]}" port web 8080)" "$CINE_REVISION"
+if [[ ${CINE_FRONT_INTERNAL:-false} == true ]]; then
+    printf 'Cine disponível na rede isolada · revisão %s\n' "$CINE_REVISION"
+else
+    printf 'Cine em http://%s · revisão %s\n' "$("${compose[@]}" port web 8080)" "$CINE_REVISION"
+fi
 "${compose[@]}" ps
 printf 'Diagnóstico com docker compose logs --tail=80.\n'

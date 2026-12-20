@@ -36,9 +36,13 @@ COPY docker/php/www-cine.conf /usr/local/etc/php-fpm.d/zz-cine.conf
 ENV CINE_FPM_MAX_CHILDREN=8
 WORKDIR /app
 
-FROM php-runtime AS php-source
+FROM php-runtime AS php-tools
+COPY --from=composer-binary /usr/bin/composer /usr/bin/composer
+RUN apt-get update && apt-get install -y --no-install-recommends unzip && rm -rf /var/lib/apt/lists/*
+ENV COMPOSER_ALLOW_SUPERUSER=1 COMPOSER_CACHE_DIR=/tmp/composer-cache
+
+FROM php-tools AS php-source
 ARG CINE_REVISION
-LABEL org.opencontainers.image.revision=$CINE_REVISION
 COPY artisan composer.json composer.lock ./
 COPY app ./app
 COPY bootstrap ./bootstrap
@@ -53,15 +57,10 @@ RUN printf '%s\n' "$CINE_REVISION" > REVISION \
     && mkdir -p bootstrap/cache storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs \
     && chown -R www-data:www-data bootstrap/cache storage
 
-FROM php-source AS php-tools
-COPY --from=composer-binary /usr/bin/composer /usr/bin/composer
-RUN apt-get update && apt-get install -y --no-install-recommends unzip && rm -rf /var/lib/apt/lists/*
-ENV COMPOSER_ALLOW_SUPERUSER=1 COMPOSER_CACHE_DIR=/tmp/composer-cache
-
-FROM php-tools AS php-prod-deps
+FROM php-source AS php-prod-deps
 RUN --mount=type=cache,target=/tmp/composer-cache composer install --no-dev --no-interaction --no-progress --prefer-dist --classmap-authoritative
 
-FROM php-tools AS php-test
+FROM php-source AS php-test
 COPY phpunit.xml phpstan.neon ./
 COPY tests/Pest.php tests/TestCase.php ./tests/
 COPY tests/Feature ./tests/Feature
@@ -72,7 +71,10 @@ RUN --mount=type=cache,target=/tmp/composer-cache composer install --no-interact
     && chown -R www-data:www-data vendor/pestphp/pest-plugin-mutate/.temp
 USER www-data
 
-FROM php-source AS app
+FROM php-runtime AS app
+ARG CINE_REVISION
+LABEL org.opencontainers.image.revision=$CINE_REVISION
+COPY --from=php-source /app /app
 COPY --from=php-prod-deps /app/vendor ./vendor
 COPY --from=php-prod-deps /app/bootstrap/cache ./bootstrap/cache
 USER www-data

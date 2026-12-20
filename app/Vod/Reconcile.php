@@ -5,6 +5,7 @@ namespace App\Vod;
 use App\Editorial\Audit;
 use App\Editorial\Publication;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use stdClass;
 
 final class Reconcile
@@ -49,6 +50,7 @@ final class Reconcile
             ->when($version !== null, fn ($query) => $query->where('ingestions.version_id', $version))
             ->select('ingestions.*')
             ->orderBy('next_attempt_at')->limit(25)->get();
+        $unavailable = 0;
         foreach ($attempts as $attempt) {
             $nextAttempt = now()->addSeconds(min(900, 15 * (2 ** min(6, $attempt->attempts))));
             $claimed = DB::table('ingestions')->where('version_id', $attempt->version_id)->where('attempts', $attempt->attempts)
@@ -61,6 +63,8 @@ final class Reconcile
             try {
                 $status = $vod->status($attempt->version_id);
             } catch (\RuntimeException) {
+                $unavailable++;
+
                 continue;
             }
             if ($status['state'] === 'waiting' && $attempt->attempts >= 12) {
@@ -69,6 +73,12 @@ final class Reconcile
             if (in_array($status['state'], ['processed', 'failed', 'expired'], true)) {
                 $this->complete($attempt, $nextAttempt, $status);
             }
+        }
+        if ($unavailable > 0) {
+            Log::warning('Consultas de reconciliação de vídeo adiadas.', [
+                'provider' => $vod->provider(),
+                'deferred' => $unavailable,
+            ]);
         }
     }
 

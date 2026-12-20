@@ -13,6 +13,7 @@ use App\Vod\VodGateway;
 use Database\Seeders\AuditCatalogSeeder;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Facades\Schedule;
 use Symfony\Component\Console\Output\OutputInterface;
@@ -29,6 +30,17 @@ Artisan::command('cine:ready', function () {
 
     return 0;
 })->purpose('Verificar a conexão com PostgreSQL e Redis');
+
+Artisan::command('cine:queue-health', function () {
+    $due = DB::table('ingestions')->where('state', 'pending')->where('next_attempt_at', '<=', now());
+    $next = (clone $due)->min('next_attempt_at');
+    $this->line(json_encode([
+        'redis_queue_jobs' => Queue::connection('redis')->size(),
+        'failed_jobs' => DB::table('failed_jobs')->count('id'),
+        'vod_due' => $due->count(),
+        'vod_oldest_due_seconds' => $next === null ? 0 : now()->timestamp - strtotime((string) $next),
+    ], JSON_THROW_ON_ERROR));
+})->purpose('Expor contagens operacionais da fila e da reconciliação de vídeo');
 
 Artisan::command('cine:admin {name} {email}', function () {
     $name = trim((string) $this->argument('name'));

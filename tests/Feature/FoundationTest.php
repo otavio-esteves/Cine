@@ -45,6 +45,14 @@ it('retorna pela aplicação a revisão e um valor lido do PostgreSQL', function
         ->assertJsonPath('database_marker', $marker);
 });
 
+it('persiste falhas da fila no mecanismo padrão do Laravel', function () {
+    $uuid = '10000000-0000-4000-8000-000000000010';
+    $id = app('queue.failer')->log('redis', 'default', json_encode(['uuid' => $uuid], JSON_THROW_ON_ERROR), new RuntimeException('Falha sintética.'));
+
+    expect($id)->toBe($uuid);
+    $this->assertDatabaseHas('failed_jobs', ['uuid' => $uuid, 'connection' => 'redis', 'queue' => 'default']);
+});
+
 it('remove os campos de aprovação preservando o vínculo com os arquivos publicados', function () {
     expect(Schema::hasColumn('media_versions', 'rights_state'))->toBeFalse()
         ->and(Schema::hasColumn('media_versions', 'rights_territories'))->toBeFalse()
