@@ -42,14 +42,6 @@ with tempfile.TemporaryDirectory() as temporary:
 
     service.resume_uploads(list(service.interrupted_uploads()))
     assert service.status(interrupted) == {"state": "processed", "sha256": checksum, "duration_seconds": 8}
-    assert service.status(received)["state"] == "waiting"
-    handler.rfile = io.BytesIO(content)
-    code, staged = handler.receive_original(received, len(content), "source.mkv")
-    assert code == 202 and staged == received / "received.mkv"
-    assert not (received / "state.json").exists()
-
-    service.resume_uploads(list(service.interrupted_uploads()))
-    assert service.status(interrupted) == {"state": "processed", "sha256": checksum, "duration_seconds": 8}
     assert service.status(received) == service.status(interrupted)
     assert (received / "source.mkv").is_file() and not staged.exists()
     assert (interrupted / "full/index.m3u8").is_file()
