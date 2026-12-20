@@ -14,7 +14,6 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -35,6 +34,7 @@ FULL_PLAYBACK = os.environ.get("CINE_VOD_FULL_PLAYBACK") == "true"
 TRANSFER_BUFFER = 64 * 1024
 LIGHT_RENDITIONS = {360: (360, 450), 240: (200, 260), 144: (110, 160)}
 UPLOAD_FILES = {"video/mp4": "source.mp4", "video/x-matroska": "source.mkv", "video/matroska": "source.mkv"}
+RECEIVED_NAMES = ("received.mkv", "received.mp4")
 INPUT_FORMATS = {".mp4": "mov", ".mkv": "matroska"}
 MATROSKA_HEADER = b"\x1a\x45\xdf\xa3"
 FILES = {
@@ -87,7 +87,9 @@ def stage(root, state, checksum=None, progress=None, duration_seconds=None):
 
 def status(root):
     path = root / "state.json"
-    return json.loads(path.read_text()) if path.exists() else {"state": "waiting"}
+    if path.exists():
+        return json.loads(path.read_text())
+    return {"state": "processing" if received_original(root) else "waiting"}
 
 
 def receive(source, destination, length):
@@ -100,9 +102,8 @@ def receive(source, destination, length):
         length -= len(data)
 
 
-@lru_cache(maxsize=16)
-def segment_bytes(path):
-    return path.read_bytes()
+def received_original(root):
+    return next((root / name for name in RECEIVED_NAMES if (root / name).is_file()), None)
 
 
 def original_hash(source):
@@ -135,7 +136,8 @@ def remove_stored_video(root):
     try:
         if root.is_symlink() or (root.exists() and not root.is_dir()):
             return 404
-        if entry_state(root) == "processing":
+        state = entry_state(root)
+        if state == "processing" or (state == "waiting" and received_original(root)):
             return 409
         if root.is_dir():
             marker = deletion_marker(root)
@@ -617,6 +619,9 @@ def finish(root, source, lock):
     try:
         try:
             with ENCODER:
+                if source.name in RECEIVED_NAMES:
+                    stage(root, "processing")
+                    source = source.rename(root / f"source{source.suffix}")
                 convert(root, source, lambda percent: stage(root, "processing", progress=percent))
         except (OSError, ValueError, subprocess.SubprocessError):
             stage(root, "failed")
@@ -644,7 +649,7 @@ def interrupted_uploads():
 
 def resume_uploads(roots):
     for root in roots:
-        source = existing_original(root)
+        source = received_original(root) or existing_original(root)
         WORKER.acquire()
         lock = operation(root)
         lock.acquire()
@@ -752,16 +757,17 @@ class Handler(BaseHTTPRequestHandler):
         if master is not None:
             self.packet(200, master, mime)
             return
-        if segment:
-            with path.open("rb") as payload:
-                self.packet_headers(200, path.stat().st_size, mime)
-                try:
-                    shutil.copyfileobj(payload, self.wfile, length=TRANSFER_BUFFER)
-                except (BrokenPipeError, ConnectionResetError):
-                    pass
+        try:
+            payload = path.open("rb")
+        except FileNotFoundError:
+            self.packet(404)
             return
-        payload = segment_bytes(path) if mime == "video/mp2t" else path.read_bytes()
-        self.packet(200, payload, mime)
+        with payload:
+            self.packet_headers(200, os.fstat(payload.fileno()).st_size, mime)
+            try:
+                shutil.copyfileobj(payload, self.wfile, length=TRANSFER_BUFFER)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
     def do_DELETE(self):
         parts = self.path.removeprefix("/").split("/")
@@ -816,17 +822,15 @@ class Handler(BaseHTTPRequestHandler):
         self.packet(code)
 
     def receive_original(self, root, length, filename):
+        partial = root / "direct-upload.part"
         try:
-            root.mkdir(mode=0o700)
-        except FileExistsError:
-            return 409, None
-        source = root / filename
-        try:
-            with source.open("xb") as stream:
+            root.mkdir(mode=0o700, exist_ok=True)
+            if any(path != partial for path in root.iterdir()):
+                return 409, None
+            with partial.open("wb") as stream:
                 receive(self.rfile, stream, length)
-            stage(root, "processing")
+            source = partial.rename(root / f"received{Path(filename).suffix}")
         except OSError as error:
-            shutil.rmtree(root)
             return (507 if error.errno == errno.ENOSPC else 422), None
         return 202, source
 
@@ -881,13 +885,7 @@ class Handler(BaseHTTPRequestHandler):
             if end + 1 < total:
                 return 204, None
             completed.write_text(name)
-            partial.replace(source)
-            try:
-                stage(root, "processing")
-            except OSError:
-                source.replace(partial)
-                raise
-            return 202, source
+            return 202, partial.replace(root / f"received{source.suffix}")
         except OSError as error:
             return (507 if error.errno == errno.ENOSPC else 503), None
 

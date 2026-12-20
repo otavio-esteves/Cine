@@ -1,5 +1,6 @@
 """Run inside the local VOD image with synthetic media and private storage."""
 import hashlib
+import io
 import tempfile
 from pathlib import Path
 from uuid import uuid4
@@ -28,12 +29,33 @@ with tempfile.TemporaryDirectory() as temporary:
     partial.mkdir()
     (partial / "upload.part").touch()
 
+    received = service.asset(str(uuid4()))
+    handler = object.__new__(service.Handler)
+    content = (interrupted / "source.mkv").read_bytes()
+    handler.rfile = io.BytesIO(content[:100])
+    assert handler.receive_original(received, len(content), "source.mkv") == (422, None)
+    assert service.status(received)["state"] == "waiting"
+    handler.rfile = io.BytesIO(content)
+    code, staged = handler.receive_original(received, len(content), "source.mkv")
+    assert code == 202 and staged == received / "received.mkv"
+    assert not (received / "state.json").exists()
+
     service.resume_uploads(list(service.interrupted_uploads()))
     assert service.status(interrupted) == {"state": "processed", "sha256": checksum, "duration_seconds": 8}
+    assert service.status(received)["state"] == "waiting"
+    handler.rfile = io.BytesIO(content)
+    code, staged = handler.receive_original(received, len(content), "source.mkv")
+    assert code == 202 and staged == received / "received.mkv"
+    assert not (received / "state.json").exists()
+
+    service.resume_uploads(list(service.interrupted_uploads()))
+    assert service.status(interrupted) == {"state": "processed", "sha256": checksum, "duration_seconds": 8}
+    assert service.status(received) == service.status(interrupted)
+    assert (received / "source.mkv").is_file() and not staged.exists()
     assert (interrupted / "full/index.m3u8").is_file()
     assert service.status(missing)["state"] == "failed"
     assert service.status(partial)["state"] == "waiting"
-    assert sorted(notifications) == sorted([missing.name, interrupted.name])
+    assert sorted(notifications) == sorted([missing.name, interrupted.name, received.name])
     assert not list(service.interrupted_uploads())
     print("Retomada do MKV, falha sem original e preservação de envio parcial verificadas.")
 
