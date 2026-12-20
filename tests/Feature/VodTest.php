@@ -1,5 +1,7 @@
 <?php
 
+use App\Catalog\Catalog;
+use App\Vod\Playback;
 use App\Vod\Reconcile;
 use App\Vod\ReconcileUpload;
 use App\Vod\VodGateway;
@@ -10,6 +12,36 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 
 uses(DatabaseTransactions::class);
+
+it('verifica filme, temporada e episódio em uma consulta e dispensa sessão no canal privado', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $playback = app(Playback::class);
+    $catalog = app(Catalog::class);
+    DB::enableQueryLog();
+    DB::flushQueryLog();
+    try {
+        foreach ([AuditCatalogSeeder::VIDEO, AuditCatalogSeeder::EPISODE_VIDEO] as $version) {
+            expect($playback->publicVersion($version, $catalog)?->id)->toBe($version);
+        }
+        expect(DB::getQueryLog())->toHaveCount(2);
+    } finally {
+        DB::disableQueryLog();
+        DB::flushQueryLog();
+    }
+
+    $version = AuditCatalogSeeder::EPISODE_VIDEO;
+    $path = "/__cine/vod/allowed/$version";
+    $headers = ['Authorization' => 'Bearer '.config('cine.vod_key')];
+    $response = $this->get($path, $headers)->assertNoContent()->assertHeader('Cache-Control', 'no-store, private');
+    expect($response->headers->getCookies())->toBe([]);
+
+    $season = DB::table('episodes')->where('id', AuditCatalogSeeder::EPISODE)->value('season_id');
+    DB::table('seasons')->where('id', $season)->update(['withdrawn_at' => now()]);
+    $this->get($path, $headers)->assertNotFound();
+    DB::table('seasons')->where('id', $season)->update(['withdrawn_at' => null]);
+    DB::table('episodes')->where('id', AuditCatalogSeeder::EPISODE)->update(['withdrawn_at' => now()]);
+    $this->get($path, $headers)->assertNotFound();
+});
 
 it('transmite apenas filmes publicados e encontra a mesma posição ao sintonizar o Cinne TV', function () {
     $this->seed(AuditCatalogSeeder::class);

@@ -58,7 +58,6 @@ if ($vodEnabled || EmbeddedVideo::hosts() !== []) {
 if ($vodEnabled) {
     Route::post('/playback/{version}/authorize', [VodController::class, 'authorizePlayback'])->whereUuid('version')->middleware('throttle:vod-authorization')->name('playback.authorize');
     Route::get('/captions/{version}/pt-BR.vtt', [CaptionController::class, 'show'])->whereUuid('version')->middleware(['throttle:vod-captions', 'signed:relative'])->name('playback.captions');
-    Route::get('/__cine/vod/allowed/{version}', [VodController::class, 'allowed'])->whereUuid('version');
     Route::post('/webhooks/media/'.app(VodGateway::class)->provider(), [VodController::class, 'event'])->middleware('throttle:vod-webhook');
 }
 Route::middleware(['guest', 'throttle:identity-invites'])->group(function (): void {
