@@ -3,6 +3,8 @@
 use App\Catalog\Catalog;
 use App\Editorial\Audit;
 use App\Editorial\LegacyImport;
+use App\Editorial\TmdbClient;
+use App\Editorial\TmdbImport;
 use App\Models\User;
 use App\Operations\RestoreDecisions;
 use App\Vod\Playback;
@@ -163,3 +165,37 @@ Artisan::command('cine:import-catalog {file} {--apply}', function () {
 
     return $report['conflicts'] === [] ? 0 : 1;
 })->purpose('Simular ou importar fichas legadas como rascunhos');
+
+Artisan::command('cine:import-tmdb {--films=100} {--series=100} {--curated} {--apply}', function () {
+    $films = filter_var($this->option('films'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 200]]);
+    $series = filter_var($this->option('series'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 200]]);
+    if ($films === false || $series === false || $films + $series < 1) {
+        $this->error('Informe até 200 filmes e até 200 séries, com pelo menos uma obra.');
+
+        return 1;
+    }
+
+    $token = stream_isatty(STDIN) ? '' : trim((string) stream_get_contents(STDIN, 4096));
+    if (! preg_match('/\A[a-zA-Z0-9_.-]{20,4096}\z/', $token)) {
+        $this->error('Forneça o API Read Access Token do TMDB pela entrada padrão.');
+
+        return 1;
+    }
+
+    $apply = $this->option('apply') === true;
+    try {
+        $report = app(TmdbImport::class)->execute(new TmdbClient($token), $films, $series, $apply, function (string $type, int $count): void {
+            if ($count % 10 === 0) {
+                $this->info($count.' fichas de '.($type === 'film' ? 'filmes' : 'séries').' processadas.');
+            }
+        }, curated: $this->option('curated') === true);
+    } catch (RuntimeException $error) {
+        $this->error($error->getMessage());
+
+        return 1;
+    }
+
+    $this->line(json_encode(['mode' => $apply ? 'apply' : 'preview'] + $report, JSON_THROW_ON_ERROR));
+
+    return $report['film'] === $films && $report['series'] === $series ? 0 : 1;
+})->purpose('Cadastrar obras populares do TMDB como rascunhos prontos para envio de vídeo');

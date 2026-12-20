@@ -3,6 +3,7 @@
 namespace App\Editorial;
 
 use App\Catalog\Catalog;
+use Closure;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
@@ -20,7 +21,16 @@ final class LegacyImport
         if ($source === false) {
             throw new InvalidArgumentException('O arquivo de inventário não pôde ser lido.');
         }
-        $rows = json_decode($source, true, flags: JSON_THROW_ON_ERROR);
+
+        return $this->import(json_decode($source, true, flags: JSON_THROW_ON_ERROR), $apply);
+    }
+
+    /**
+     * @param  (Closure(string, array): void)|null  $afterCreate
+     * @return array{created: int, existing: int, conflicts: list<string>}
+     */
+    public function import(mixed $rows, bool $apply, ?Closure $afterCreate = null): array
+    {
         $data = Validator::make(['rows' => $rows], [
             'rows' => 'required|array|list|max:5000',
             'rows.*' => 'required|array:legacy_id,slug,name,type,year,synopsis',
@@ -31,7 +41,7 @@ final class LegacyImport
             'rows.*.year' => 'required|integer|between:1880,2100',
             'rows.*.synopsis' => 'nullable|string|max:4000',
         ])->validate();
-        $work = function () use ($data, $apply): array {
+        $work = function () use ($data, $apply, $afterCreate): array {
             $table = DB::table('titles');
             $existing = (clone $table)->whereIn('legacy_id', array_column($data['rows'], 'legacy_id'))->pluck('legacy_id')->flip();
             $slugs = (clone $table)->whereIn('slug', array_column($data['rows'], 'slug'))->pluck('slug')->flip();
@@ -59,6 +69,7 @@ final class LegacyImport
                         continue;
                     }
                     Audit::record(null, 'title.imported_draft', $id, ['legacy_id' => $row['legacy_id']]);
+                    $afterCreate?->__invoke($id, $row);
                 }
                 $report['created']++;
             }
