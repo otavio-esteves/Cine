@@ -16,7 +16,14 @@ class AppServiceProvider extends ServiceProvider
         config([
             'database.connections.pgsql.sslmode' => config('cine.pgsql_sslmode'),
             'database.connections.pgsql.sslrootcert' => config('cine.pgsql_sslrootcert'),
+            'database.connections.pgsql.mask_bindings_in_exception_messages' => true,
         ]);
+        foreach (['default', 'cache'] as $connection) {
+            config([
+                "database.redis.$connection.timeout" => 2.0,
+                "database.redis.$connection.read_timeout" => 2.0,
+            ]);
+        }
 
         // Reuse local reads within each FPM worker. Writes and transactions keep a separate connection.
         if ($this->app->environment('local') && PHP_SAPI === 'fpm-fcgi') {
@@ -28,13 +35,13 @@ class AppServiceProvider extends ServiceProvider
         }
 
         RateLimiter::for('catalog-search', fn (Request $request) => $request->routeIs('catalog.search', 'catalog.suggestions') || $request->query->has('q')
-            ? Limit::perMinute(90)->by((string) $request->ip())
-            : Limit::none());
-        foreach (['catalog-highlights' => 90, 'identity-invites' => 10,
+            ? Limit::perMinute(90)->by('search:'.$request->ip())
+            : Limit::perMinute(240)->by('browse:'.$request->ip()));
+        foreach (['catalog-highlights' => 90, 'catalog-art' => 600, 'catalog-library' => 60, 'vod-captions' => 240, 'identity-invites' => 10,
             'vod-authorization' => 60, 'vod-webhook' => 120] as $name => $limit) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($limit)->by((string) $request->ip()));
         }
-        foreach (['vod-upload' => 10, 'identity-settings' => 5, 'identity-email-confirmation' => 5] as $name => $limit) {
+        foreach (['vod-upload' => 10, 'identity-settings' => 5, 'identity-email-confirmation' => 5, 'identity-provisioning' => 10] as $name => $limit) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($limit)->by((string) $request->user()?->getAuthIdentifier()));
         }
 

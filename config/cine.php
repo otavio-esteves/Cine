@@ -12,6 +12,7 @@ return [
     'vod_key' => env('CINE_VOD_KEY'),
     'vod_event_key' => env('CINE_VOD_EVENT_KEY'),
     'vod_gateway_url' => env('CINE_VOD_GATEWAY_URL'),
+    'vod_gateway_ips' => preg_split('/\s*,\s*/', trim((string) env('CINE_VOD_GATEWAY_IPS', '')), -1, PREG_SPLIT_NO_EMPTY) ?: [],
     'vod_upload_max_bytes' => env('CINE_VOD_UPLOAD_MAX_BYTES', 8 * 1024 * 1024),
     'link_hosts' => array_filter(array_map(trim(...), explode(',', (string) env('CINE_LINK_HOSTS', '')))),
     'embed_hosts' => array_filter(array_map(trim(...), explode(',', (string) env('CINE_EMBED_HOSTS', '')))),

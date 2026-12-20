@@ -3,7 +3,7 @@
 @section('title', 'Minha lista')
 
 @section('content')
-    <div class="catalog browse-page" data-library>
+    <div class="catalog browse-page" data-library="{{ route('catalog.library.items', absolute: false) }}">
         <header class="browse">
             <div>
                 <h1 id="page-heading" tabindex="-1">Minha lista</h1>
@@ -22,6 +22,7 @@
         <noscript><p class="empty">Ative o JavaScript para ver a lista deste dispositivo.</p></noscript>
         <p class="empty" data-library-status role="status" hidden></p>
         <ul class="result-grid" data-library-items></ul>
+        <button class="btn" type="button" data-library-more hidden>Carregar mais favoritos</button>
         <details class="library-options" data-library-transfer hidden>
             <summary>Importar ou exportar dados</summary>
             <button class="btn" type="button" data-library-export>Exportar dados do dispositivo</button>
@@ -30,10 +31,5 @@
                 <button class="btn">Importar e substituir os dados locais</button>
             </form>
         </details>
-        <template data-library-catalog>
-            @foreach ($titles as $title)
-                @include('catalog.card', ['poster' => true])
-            @endforeach
-        </template>
     </div>
 @endsection

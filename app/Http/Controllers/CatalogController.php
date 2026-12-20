@@ -11,6 +11,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 
 final class CatalogController
 {
@@ -178,13 +179,24 @@ final class CatalogController
         return ($preview ? $catalog->episodes()->whereIn('episodes.id', $ids)->pluck('episodes.id') : $ids)->flip();
     }
 
-    public function library(Request $request, Catalog $catalog): View
+    public function library(): View
     {
-        $titles = $catalog->visibleTitles()->orderBy('name')->get([
-            'id', 'legacy_id', 'slug', 'name', 'type', 'year', 'duration_seconds', 'active_art_id', 'art_alt', 'imdb_id', 'imdb_rating',
-        ]);
+        return view('catalog.library');
+    }
 
-        return view('catalog.library', compact('titles'));
+    public function libraryItems(Request $request, Catalog $catalog): View
+    {
+        $ids = $request->validate(['ids' => 'required|array|list|max:50', 'ids.*' => 'required|string|distinct|regex:/\A[a-z0-9-]{1,120}\z/'])['ids'];
+        $uuids = array_filter($ids, Str::isUuid(...));
+        $titles = $catalog->visibleTitles()->where(fn (Builder $query) => $query
+            ->whereIn('titles.id', $uuids)->orWhereIn('titles.legacy_id', $ids))->get([
+                'id', 'legacy_id', 'slug', 'name', 'type', 'year', 'duration_seconds', 'active_art_id', 'art_alt', 'imdb_id', 'imdb_rating',
+            ]);
+        $byId = $titles->keyBy('id');
+        $byLegacy = $titles->whereNotNull('legacy_id')->keyBy('legacy_id');
+        $matches = collect($ids)->map(fn (string $id) => $byId->get($id) ?? $byLegacy->get($id))->filter()->unique('id');
+
+        return view('catalog.library-items', ['titles' => $matches]);
     }
 
     public function legacy(Request $request, string $id, Catalog $catalog): RedirectResponse

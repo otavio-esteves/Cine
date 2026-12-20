@@ -18,9 +18,15 @@ x-production-environment: &production-environment
   SESSION_SECURE_COOKIE: "true"
   CINE_VOD_ENABLED: ${CINE_VOD_ENABLED:-false}
   CINE_VOD_GATEWAY_URL: ${CINE_VOD_GATEWAY_URL:-}
+  CINE_VOD_GATEWAY_IPS: ${CINE_VOD_GATEWAY_IPS:-}
   CINE_VOD_KEY: ${CINE_VOD_KEY:-}
   CINE_VOD_EVENT_KEY: ${CINE_VOD_EVENT_KEY:-}
   CINE_VOD_UPLOAD_MAX_BYTES: ${CINE_VOD_UPLOAD_MAX_BYTES:-8388608}
+
+x-production-work-environment: &production-work-environment
+  <<: *production-environment
+  DB_USERNAME: ${CINE_WORK_DB_USERNAME:?Informe a conta dos processos de vídeo}
+  DB_PASSWORD: ${CINE_WORK_DB_PASSWORD:?Informe a credencial dos processos de vídeo}
 
 services:
   app:
@@ -29,10 +35,26 @@ services:
       <<: *production-environment
   worker:
     <<: *production-application
-    environment: *production-environment
+    environment: *production-work-environment
   scheduler:
     <<: *production-application
-    environment: *production-environment
+    environment: *production-work-environment
+  migrate:
+    <<: *production-application
+    profiles: [release]
+    command: [sh, -ec, 'test -n "$$DB_USERNAME" && test -n "$$DB_PASSWORD" && exec php artisan migrate --force --no-interaction']
+    read_only: true
+    tmpfs: [/tmp:mode=1777]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    networks: [data]
+    environment:
+      <<: *production-environment
+      DB_CONNECTION: pgsql
+      DB_PORT: ${DB_PORT:-5432}
+      DB_USERNAME: ${CINE_MIGRATION_DB_USERNAME:-}
+      DB_PASSWORD: ${CINE_MIGRATION_DB_PASSWORD:-}
+      LOG_CHANNEL: stderr
   web:
     image: "${CINE_WEB_REPOSITORY:?Informe o repositório OCI do Nginx}@sha256:${CINE_WEB_DIGEST:?Informe o digest verificado do Nginx}"
     ports:

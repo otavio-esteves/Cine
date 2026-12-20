@@ -21,6 +21,7 @@ final class RedirectToSecondFactor extends RedirectIfTwoFactorAuthenticatable
             return $this->twoFactorChallengeResponse($request, $user);
         }
         if ($user instanceof User && $user->usesEmailCode()) {
+            $request->session()->regenerate(true);
             app(EmailCode::class)->send($request, $user, EmailCode::LOGIN);
             $request->session()->put('identity.email_login', ['id' => $user->id, 'remember' => $request->boolean('remember')]);
 

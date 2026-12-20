@@ -40,8 +40,14 @@ final class EditorialController
         'slug.unique' => 'Esse slug já está em uso. Escolha outro para a obra.',
     ];
 
-    public function index(Request $request, Catalog $catalog): View
+    public function index(Request $request, Catalog $catalog): View|RedirectResponse
     {
+        if (! Gate::allows('editorial.cover-preview')) {
+            $user = $request->user();
+            abort_unless($user instanceof User && in_array('identity', $user->roles, true), 403);
+
+            return Gate::allows('editorial', 'identity') ? to_route('identity.accounts') : to_route('identity.security');
+        }
         $term = $request->query('q') ?? '';
         $publicationFilter = $request->query('publicacao') ?? '';
         abort_unless(is_string($term) && mb_strlen($term) <= 255, 422);
@@ -63,7 +69,7 @@ final class EditorialController
         $covers = $catalog->titles()->whereIn('titles.id', $titleIds)->pluck('active_art_id', 'id')
             ->map(fn (string $id): string => route('catalog.art', $id));
         $withoutPublicCover = $titleIds->diff($covers->keys());
-        if ($withoutPublicCover->isNotEmpty() && Gate::allows('editorial.cover-preview')) {
+        if ($withoutPublicCover->isNotEmpty()) {
             $covers = $covers->union(AvailableMedia::query('art')->whereIn('title_id', $withoutPublicCover)
                 ->distinct('title_id')->orderBy('title_id')->orderByRaw('created_at DESC NULLS LAST')->orderBy('id')
                 ->pluck('id', 'title_id')
@@ -107,6 +113,7 @@ final class EditorialController
             return to_route('admin.title', ['title' => $title] + $request->only(['episode', 'envio']));
         }
 
+        Gate::authorize('editorial.cover-preview');
         $record = DB::table('titles')->where('id', $title)->first();
         abort_if($record === null, 404);
         $seasons = $record->type === 'series' ? DB::table('seasons')->where('title_id', $title)->orderBy('number')->get() : collect();

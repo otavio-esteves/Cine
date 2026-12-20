@@ -97,6 +97,8 @@ jobs:
           DB_DATABASE: cine
           DB_USERNAME: cine
           DB_PASSWORD: placeholder-for-config-only
+          CINE_WORK_DB_USERNAME: cine_work
+          CINE_WORK_DB_PASSWORD: placeholder-for-config-only
           REDIS_HOST: redis.invalid
           REDIS_PASSWORD: placeholder-for-config-only
         run: docker compose -f compose.yaml -f compose.production.yaml config --quiet

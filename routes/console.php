@@ -20,7 +20,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 Artisan::command('cine:ready', function () {
     app('encrypter');
     if (app()->environment('production') && filter_var(config('cine.vod_enabled'), FILTER_VALIDATE_BOOLEAN) && ! app(VodGateway::class)->enabled()) {
-        $this->error('Verifique a origem HTTPS e as duas chaves do gateway de vídeo.');
+        $this->error('Verifique a origem HTTPS, os IPs autorizados e as duas chaves do gateway de vídeo.');
 
         return 1;
     }
@@ -114,6 +114,8 @@ Artisan::command('cine:reconcile-vod', function () {
 })->purpose('Reconciliar ingestões de vídeo');
 
 Schedule::command('cine:reconcile-vod')->everyMinute()->withoutOverlapping(5)->when(fn () => app(VodGateway::class)->enabled());
+Schedule::call(fn () => DB::table('authenticator_steps')->where('used_at', '<', now()->subDay())->delete())
+    ->name('cine:prune-authenticator-steps')->daily()->withoutOverlapping();
 
 Artisan::command('cine:backfill-video-durations', function () {
     $vod = app(VodGateway::class);

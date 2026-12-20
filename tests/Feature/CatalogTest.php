@@ -228,7 +228,8 @@ it('compartilha o limite de busca entre as páginas que aceitam o termo', functi
     foreach (['/', '/explorar', '/filmes', '/series', '/curtas', '/search/suggestions'] as $index => $url) {
         $this->get($url.'?q=relogio')->assertHeader('X-RateLimit-Remaining', (string) (88 - $index));
     }
-    $this->get('/explorar')->assertOk()->assertHeaderMissing('X-RateLimit-Remaining');
+    $this->get('/explorar')->assertOk()->assertHeader('X-RateLimit-Remaining', '239');
+    $this->get('/title/estacao-das-orquideas')->assertHeader('X-RateLimit-Remaining', '238');
 });
 
 it('exibe créditos sem função sem acrescentar um separador vazio', function () {

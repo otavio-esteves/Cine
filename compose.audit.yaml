@@ -11,6 +11,9 @@ services:
   scheduler:
     environment: *vod-environment
     networks: [front, data]
+  worker:
+    environment: *vod-environment
+    networks: [front, data]
   web:
     volumes:
       - ./docker/nginx/vod-audit.conf:/etc/nginx/cine-local/vod.conf:ro

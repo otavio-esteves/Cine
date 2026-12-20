@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\IpUtils;
 
 final class VodGateway
 {
@@ -14,7 +15,9 @@ final class VodGateway
 
     public function enabled(): bool
     {
-        return (app()->environment('local', 'testing') || (app()->environment('production') && $this->gatewayOrigin() !== null))
+        return (app()->environment('local', 'testing') || (app()->environment('production') && $this->gatewayOrigin() !== null
+            && config('cine.vod_gateway_ips') !== []
+            && array_all(config('cine.vod_gateway_ips'), fn (string $ip) => filter_var($ip, FILTER_VALIDATE_IP) !== false)))
             && filter_var(config('cine.vod_enabled'), FILTER_VALIDATE_BOOLEAN)
             && strlen((string) config('cine.vod_key')) >= 32
             && strlen((string) config('cine.vod_event_key')) >= 32
@@ -56,9 +59,10 @@ final class VodGateway
         return "/vod/$scope/$id/$expiration/$signature".($file === null ? '' : "/$file");
     }
 
-    public function acceptsInternal(?string $key): bool
+    public function acceptsInternal(?string $key, ?string $clientIp): bool
     {
-        return $this->enabled() && $key !== null && hash_equals((string) config('cine.vod_key'), $key);
+        return $this->enabled() && $key !== null && hash_equals((string) config('cine.vod_key'), $key)
+            && (! app()->environment('production') || ($clientIp !== null && IpUtils::checkIp($clientIp, config('cine.vod_gateway_ips'))));
     }
 
     public function acceptsEvent(string $timestamp, string $signature, string $body): bool

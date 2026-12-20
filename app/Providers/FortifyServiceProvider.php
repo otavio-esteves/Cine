@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Editorial\Audit;
+use App\Identity\DatabaseAuthenticator;
 use App\Identity\RedirectToSecondFactor;
 use App\Models\User;
 use App\Policies\EditorialPolicy;
@@ -16,6 +17,7 @@ use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
 use Laravel\Fortify\Contracts\RedirectsIfTwoFactorAuthenticatable;
+use Laravel\Fortify\Contracts\TwoFactorAuthenticationProvider;
 use Laravel\Fortify\Events\RecoveryCodeReplaced;
 use Laravel\Fortify\Events\RecoveryCodesGenerated;
 use Laravel\Fortify\Events\TwoFactorAuthenticationConfirmed;
@@ -29,6 +31,7 @@ final class FortifyServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->bind(RedirectsIfTwoFactorAuthenticatable::class, RedirectToSecondFactor::class);
+        $this->app->bind(TwoFactorAuthenticationProvider::class, DatabaseAuthenticator::class);
     }
 
     public function boot(): void
@@ -44,10 +47,16 @@ final class FortifyServiceProvider extends ServiceProvider
         });
         Gate::define('editorial', [EditorialPolicy::class, 'permits']);
         Gate::define('editorial.cover-preview', [EditorialPolicy::class, 'previewCover']);
-        RateLimiter::for('login', fn (Request $request) => [
-            Limit::perMinute(10)->by((string) $request->ip()),
-            Limit::perMinute(5)->by(Str::lower((string) $request->input('email')).'|'.$request->ip()),
-        ]);
+        RateLimiter::for('login', function (Request $request): array {
+            $email = $request->input('email');
+            $ip = (string) $request->ip();
+            $limits = [Limit::perMinute(10)->by($ip)];
+            if (is_string($email) && strlen($email) <= 254) {
+                $limits[] = Limit::perMinute(5)->by(Str::lower($email).'|'.$ip);
+            }
+
+            return $limits;
+        });
         RateLimiter::for('two-factor', fn (Request $request) => Limit::perMinute(5)->by((string) $request->session()->get('login.id', $request->ip())));
         RateLimiter::for('email-code', fn (Request $request) => Limit::perMinute(10)->by((string) $request->ip()));
         Event::listen(Login::class, function (Login $event): void {

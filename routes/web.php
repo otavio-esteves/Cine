@@ -26,13 +26,14 @@ Route::middleware('throttle:catalog-search')->group(function (): void {
     Route::get('/search', [CatalogController::class, 'index'])->name('catalog.search');
     Route::get('/search/suggestions', [CatalogController::class, 'suggestions'])->name('catalog.suggestions');
     Route::get('/tv', [VodController::class, 'channel'])->name('catalog.tv');
+    Route::get('/title/{slug}', [CatalogController::class, 'show'])->name('catalog.title');
+    Route::get('/library', [CatalogController::class, 'library'])->name('catalog.library');
+    Route::get('/licencas', [CatalogController::class, 'licenses'])->name('catalog.licenses');
+    Route::get('/legacy/title/{id}', [CatalogController::class, 'legacy'])->where('id', '[a-z0-9-]{1,120}');
 });
-Route::get('/title/{slug}', [CatalogController::class, 'show'])->name('catalog.title');
-Route::get('/art/{version}', [MediaController::class, 'art'])->whereUuid('version')->name('catalog.art');
-Route::get('/library', [CatalogController::class, 'library'])->name('catalog.library');
-Route::get('/licencas', [CatalogController::class, 'licenses'])->name('catalog.licenses');
+Route::post('/library/items', [CatalogController::class, 'libraryItems'])->middleware('throttle:catalog-library')->name('catalog.library.items');
+Route::get('/art/{version}', [MediaController::class, 'art'])->whereUuid('version')->middleware('throttle:catalog-art')->name('catalog.art');
 Route::get('/highlights', [CatalogController::class, 'highlights'])->middleware('throttle:catalog-highlights');
-Route::get('/legacy/title/{id}', [CatalogController::class, 'legacy'])->where('id', '[a-z0-9-]{1,120}');
 Route::prefix('conta')->name('account.')->middleware(['auth', ActiveAccount::class])->group(function (): void {
     Route::get('/', [AccountController::class, 'profile'])->name('profile');
     Route::get('/perfil', [AccountController::class, 'details'])->name('details');
@@ -49,12 +50,14 @@ Route::prefix('conta')->name('account.')->middleware(['auth', ActiveAccount::cla
 });
 $vodEnabled = app(VodGateway::class)->enabled();
 if ($vodEnabled || EmbeddedVideo::hosts() !== []) {
-    Route::get('/watch/{slug}/episodes/{episode}', [VodController::class, 'watch'])->whereUuid('episode')->name('watch.episode');
-    Route::get('/watch/{slug}', [VodController::class, 'watch'])->name('watch.title');
+    Route::middleware('throttle:catalog-search')->group(function (): void {
+        Route::get('/watch/{slug}/episodes/{episode}', [VodController::class, 'watch'])->whereUuid('episode')->name('watch.episode');
+        Route::get('/watch/{slug}', [VodController::class, 'watch'])->name('watch.title');
+    });
 }
 if ($vodEnabled) {
     Route::post('/playback/{version}/authorize', [VodController::class, 'authorizePlayback'])->whereUuid('version')->middleware('throttle:vod-authorization')->name('playback.authorize');
-    Route::get('/captions/{version}/pt-BR.vtt', [CaptionController::class, 'show'])->whereUuid('version')->middleware('signed:relative')->name('playback.captions');
+    Route::get('/captions/{version}/pt-BR.vtt', [CaptionController::class, 'show'])->whereUuid('version')->middleware(['throttle:vod-captions', 'signed:relative'])->name('playback.captions');
     Route::get('/__cine/vod/allowed/{version}', [VodController::class, 'allowed'])->whereUuid('version');
     Route::post('/webhooks/media/'.app(VodGateway::class)->provider(), [VodController::class, 'event'])->middleware('throttle:vod-webhook');
 }
@@ -78,7 +81,9 @@ Route::prefix('admin')->middleware(['auth', ActiveAccount::class])->group(functi
         Route::get('/storage', StorageController::class)->name('admin.storage');
         Route::delete('/storage/{version}', [StorageController::class, 'destroy'])->whereUuid('version')->name('admin.storage.destroy');
         Route::get('/accounts', [IdentityController::class, 'accounts'])->name('identity.accounts')->middleware('password.confirm');
-        Route::post('/accounts', [IdentityController::class, 'invite'])->middleware('password.confirm');
+        Route::post('/accounts', [IdentityController::class, 'invite'])->middleware(['password.confirm', 'throttle:identity-provisioning']);
+        Route::delete('/accounts/invites/{id}', [IdentityController::class, 'revoke'])->whereNumber('id')
+            ->middleware(['password.confirm', 'throttle:identity-provisioning'])->name('identity.invites.revoke');
         Route::post('/accounts/{id}', [IdentityController::class, 'update'])->whereNumber('id')->middleware('password.confirm')->name('identity.accounts.update');
         Route::post('/titles', [EditorialController::class, 'create']);
         Route::get('/titles/new', [EditorialController::class, 'show'])->name('admin.new-title');

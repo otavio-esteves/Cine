@@ -285,24 +285,6 @@ function initSearch() {
 
 document.querySelector('[data-account-feedback]')?.focus();
 
-const invite = document.querySelector('[data-invite-link]');
-if (invite) {
-    const link = invite.querySelector('input');
-    const copy = invite.querySelector('button');
-    const status = invite.querySelector('[role=status]');
-    copy.hidden = false;
-    copy.addEventListener('click', async () => {
-        try {
-            await globalThis.navigator.clipboard.writeText(link.value);
-            status.textContent = 'Link copiado.';
-        } catch {
-            link.focus();
-            link.select();
-            status.textContent = 'O navegador não permitiu a cópia automática. Copie o link selecionado.';
-        }
-    });
-}
-
 const toast = document.querySelector('[data-editorial-toast]');
 if (toast) {
     let timer;

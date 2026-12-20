@@ -27,9 +27,11 @@
 
     <div class="editorial-layout">
         <nav class="editorial-sidebar" aria-label="Navegação editorial">
-            <a href="{{ route('admin.index') }}" @if (request()->routeIs('admin.*') && !request()->routeIs('admin.storage')) aria-current="{{ request()->routeIs('admin.index') ? 'page' : 'true' }}" @endif>
-                <x-icon name="grid" /> Obras
-            </a>
+            @can('editorial.cover-preview')
+                <a href="{{ route('admin.index') }}" @if (request()->routeIs('admin.*') && !request()->routeIs('admin.storage')) aria-current="{{ request()->routeIs('admin.index') ? 'page' : 'true' }}" @endif>
+                    <x-icon name="grid" /> Obras
+                </a>
+            @endcan
             @can('editorial', 'identity')
                 <a href="{{ route('admin.storage') }}" @if (request()->routeIs('admin.storage')) aria-current="page" @endif>
                     <x-icon name="storage" /> Armazenamento

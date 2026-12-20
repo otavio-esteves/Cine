@@ -410,18 +410,6 @@ ul.editorial-publish-pending { padding-inline-start: 18px; }
 .editorial-multiline { white-space: pre-line; }
 .editorial-account summary { gap: 11px; min-height: 60px; }
 .editorial-account summary .editorial-work-name { margin-inline-end: auto; }
-.editorial-invite-link > div { display: grid; flex: 1; min-width: 0; }
-.editorial-invite-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 8px; }
-.editorial-invite-actions input {
-  flex: 1 1 240px;
-  min-width: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--editorial-border);
-  border-radius: 8px;
-  background: var(--editorial-inset);
-  color: var(--text);
-}
-.editorial-invite-link .editorial-copy-status:not(:empty) { margin-block-start: 8px; }
 
 @media (max-width: 900px) {
   .editorial-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; padding-block-start: 18px; }

@@ -1,5 +1,6 @@
 <?php
 
+use App\Mail\EditorialInvite;
 use App\Mail\EmailChangeNotice;
 use App\Mail\SignInCode;
 use App\Models\User;
@@ -418,6 +419,8 @@ it('confirma a alteração de acesso na mesma conta e página', function () {
     $this->actingAs($manager)->withSession([
         'identity.version' => 1, 'identity.mfa' => [$manager->id, 1], 'auth.password_confirmed_at' => now()->timestamp,
     ]);
+    $this->post(route('identity.accounts.update', $manager->id), ['active' => 1, 'roles' => ['editor']])->assertUnprocessable();
+    expect($manager->fresh()->roles)->toBe(['identity']);
 
     $page = route('identity.accounts', ['page' => 2]);
     $form = route('identity.accounts.update', ['id' => $target->id, 'page' => 2]);
@@ -426,6 +429,51 @@ it('confirma a alteração de acesso na mesma conta e página', function () {
     $this->post($form, ['active' => 0, 'roles' => ['editor']])->assertRedirect($page.'#conta-'.$target->id);
     $this->get($page)->assertOk()->assertSeeInOrder(['Última conta', 'Suspensa', 'Acesso atualizado.']);
     expect($target->fresh()->roles)->toBe(['editor']);
+});
+
+it('envia o convite somente ao destinatário e recusa convites consumidos, revogados ou vencidos', function () {
+    config(['mail.default' => 'smtp']);
+    Mail::fake();
+    $manager = editorialUser(['identity']);
+    $this->actingAs($manager)->withSession([
+        'identity.version' => 1, 'identity.mfa' => [$manager->id, 1], 'auth.password_confirmed_at' => now()->timestamp,
+    ]);
+
+    $links = [];
+    foreach (['novo', 'revogado', 'vencido'] as $name) {
+        $email = "$name@cine.invalid";
+        $this->post('/admin/accounts', ['email' => $email, 'roles' => ['identity']])
+            ->assertRedirect('/admin/accounts')->assertSessionMissing('invite');
+        $message = Mail::sent(EditorialInvite::class, fn (EditorialInvite $mail) => $mail->hasTo($email))->sole();
+        $links[$name] = $message->url;
+        $this->get('/admin/accounts')->assertOk()->assertDontSee($message->url);
+    }
+    $id = DB::table('editorial_invites')->where('email', 'revogado@cine.invalid')->value('id');
+    $this->delete(route('identity.invites.revoke', $id))->assertRedirect('/admin/accounts');
+    DB::table('editorial_invites')->where('email', 'vencido@cine.invalid')->update(['expires_at' => now()]);
+    $this->post('/logout')->assertRedirect();
+
+    $password = 'senha-sintetica-de-auditoria';
+    $data = ['name' => 'Nova conta', 'password' => $password, 'password_confirmation' => $password];
+    $this->get($links['novo'])->assertOk();
+    $this->post($links['novo'], $data)->assertRedirect('/login');
+    foreach ($links as $url) {
+        $this->post($url, $data)->assertNotFound();
+    }
+    expect(User::query()->where('email', 'novo@cine.invalid')->sole()->roles)->toBe(['identity']);
+    $this->assertDatabaseMissing('users', ['email' => 'revogado@cine.invalid']);
+    $this->assertDatabaseMissing('users', ['email' => 'vencido@cine.invalid']);
+});
+
+it('exige autenticador para a gestão de contas e restringe a leitura editorial aos seus papéis', function () {
+    $manager = editorialUser(['identity'], false);
+    $manager->forceFill(['email_code_confirmed_at' => now()])->save();
+    $this->actingAs($manager)->withSession([
+        'identity.version' => 1, 'identity.mfa' => [$manager->id, 1], 'auth.password_confirmed_at' => now()->timestamp,
+    ]);
+    $this->get('/admin')->assertRedirect('/admin/security');
+    $this->get('/admin/accounts')->assertForbidden();
+    $this->get('/admin/titles/'.AuditCatalogSeeder::FILM)->assertForbidden();
 });
 
 it('preserva o endereço atual se o SMTP estiver indisponível ou a confirmação expirar', function () {
@@ -1056,7 +1104,8 @@ it('mostra a miniatura do rascunho apenas para quem pode consultar a capa editor
 
     $identity = editorialUser(['identity']);
     $this->actingAs($identity)->withSession(['identity.version' => 1, 'identity.mfa' => [$identity->id, 1]]);
-    $this->get('/admin')->assertOk()->assertSee($seriesCover)->assertDontSee($preview);
+    $this->get('/admin')->assertRedirect('/admin/accounts');
+    $this->get('/admin/titles/'.AuditCatalogSeeder::FILM)->assertForbidden();
     $this->get($preview)->assertForbidden();
 });
 
@@ -1065,7 +1114,7 @@ it('exige edição e publicação juntas para deletar uma obra', function (strin
     $actor = editorialUser([$role]);
     $this->actingAs($actor)->withSession(['identity.version' => 1, 'identity.mfa' => [$actor->id, 1]]);
     $id = AuditCatalogSeeder::FILM;
-    $this->get(route('admin.title', $id))->assertOk()->assertDontSee('Deletar obra');
+    $this->get(route('admin.title', $id))->assertStatus($role === 'identity' ? 403 : 200)->assertDontSee('Deletar obra');
     $this->delete(route('admin.title.destroy', $id), ['revision' => 1, 'confirm' => 1])->assertForbidden();
     $this->assertDatabaseHas('titles', ['id' => $id]);
 })->with(['editor', 'publisher', 'identity']);

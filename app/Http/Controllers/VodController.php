@@ -9,7 +9,7 @@ use App\Vod\CaptionTrack;
 use App\Vod\CinneTv;
 use App\Vod\EmbeddedVideo;
 use App\Vod\Playback;
-use App\Vod\Reconcile;
+use App\Vod\ReconcileUpload;
 use App\Vod\VodGateway;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
@@ -17,6 +17,8 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\URL;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -88,7 +90,7 @@ final class VodController
 
     public function allowed(Request $request, string $version, Catalog $catalog, VodGateway $vod, Playback $playback): Response
     {
-        abort_unless($vod->acceptsInternal($request->bearerToken()), 404);
+        abort_unless($vod->acceptsInternal($request->bearerToken(), $request->ip()), 404);
         $media = $playback->publicVersion($version, $catalog);
         abort_if($media === null || ! $vod->supports($media->provider), 404);
 
@@ -176,7 +178,7 @@ final class VodController
         abort_unless($vod->acceptsEvent((string) $request->header('X-Cine-Timestamp'), (string) $request->header('X-Cine-Signature'), $request->getContent()), 401);
         $environment = $vod->provider() === 'gateway' ? 'production' : 'local';
         $data = $request->validate(['id' => 'required|string|max:120', 'version' => 'required|uuid', 'environment' => 'required|in:'.$environment]);
-        DB::transaction(function () use ($data, $vod): void {
+        $shouldQueue = DB::transaction(function () use ($data, $vod): bool {
             $ingestion = DB::table('ingestions')->where('version_id', $data['version'])->lockForUpdate()->first();
             abort_if($ingestion === null || ! DB::table('media_versions')->where('id', $data['version'])->where('provider', $vod->provider())->exists(), 404);
             $inserted = DB::table('vod_events')->insertOrIgnore([
@@ -185,9 +187,19 @@ final class VodController
             ]);
             if ($inserted === 1 && $ingestion->state === 'pending') {
                 DB::table('ingestions')->where('version_id', $data['version'])->update(['next_attempt_at' => now()]);
+
+                return true;
             }
+
+            return false;
         });
-        app()->terminating(fn () => app(Reconcile::class)->run($vod));
+        if ($shouldQueue) {
+            try {
+                Queue::connection('redis')->push(new ReconcileUpload($data['version']));
+            } catch (\RedisException) {
+                Log::warning('Evento de vídeo persistido para reconciliação pelo agendador. Fila Redis indisponível.');
+            }
+        }
 
         return response()->noContent();
     }

@@ -13,7 +13,7 @@ final class RestoreDecisions
         'media.withdrawn', 'captions.withdrawn', 'captions.submitted', 'identity.permissions_updated', 'title.published', 'title.withdrawn', 'title.deleted',
         'vod.withdrawn_for_deletion', 'vod.files_deleted',
         'episode.published', 'episode.withdrawn', 'season.withdrawn', 'season.published',
-        'identity.invite_consumed', 'identity.RecoveryCodeReplaced', 'identity.RecoveryCodesGenerated',
+        'identity.invite_consumed', 'identity.invite_revoked', 'identity.RecoveryCodeReplaced', 'identity.RecoveryCodesGenerated',
         'identity.TwoFactorAuthenticationEnabled', 'identity.TwoFactorAuthenticationConfirmed', 'identity.TwoFactorAuthenticationDisabled',
         'identity.email_updated', 'identity.password_updated', 'identity.sessions_revoked', 'identity.email_code_enabled',
         'identity.operator_recovery',
@@ -76,6 +76,8 @@ final class RestoreDecisions
                     'email_code_confirmed_at' => null,
                 ]),
                 'identity.invite_consumed' => DB::table('editorial_invites')->where('id', $resource)->whereNull('used_at')->update(['used_at' => now()]),
+                'identity.invite_revoked' => DB::table('editorial_invites')->where('id', $resource)->whereNull('used_at')->whereNull('revoked_at')
+                    ->update(['revoked_at' => now(), 'expires_at' => now()]),
                 'title.deleted' => TitleDeletion::remove($resource),
                 'title.published', 'title.withdrawn' => DB::table('titles')->where('id', $resource)->update([
                     'withdrawn_at' => now(), 'revision' => DB::raw('revision + 1'),

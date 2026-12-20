@@ -68,15 +68,15 @@ export function initLibrary(document) {
 
     if (!library) return updateFavorites;
     const available = new Map();
-    for (const row of library.querySelector('template').content.children) {
-        available.set(row.dataset.id, row);
-        if (row.dataset.legacyId) available.set(row.dataset.legacyId, row);
-    }
+    const checked = new Set();
     const items = library.querySelector('[data-library-items]');
     const status = library.querySelector('[data-library-status]');
+    const more = library.querySelector('[data-library-more]');
     const clear = library.querySelector('[data-library-clear]');
     const clearDialog = library.querySelector('[data-library-clear-dialog]');
     const transfer = library.querySelector('[data-library-transfer]');
+    let pending;
+    const remaining = saved => saved.filter(id => !checked.has(id) && !available.has(id));
     const render = () => {
         const saved = favorites();
         const rows = [...new Set(saved.map(id => available.get(id)).filter(Boolean))];
@@ -85,10 +85,60 @@ export function initLibrary(document) {
         items.replaceChildren(...rows.map(row => row.cloneNode(true)));
         status.textContent = rows.length ? '' : 'Sua lista está vazia.';
         status.hidden = rows.length > 0;
+        more.hidden = remaining(saved).length === 0;
         clear.hidden = !saved.length && !readLocal('viewing', null)
             && Object.keys(playbackDefaults).every(key => readLocal(key, null) === null);
         updateFavorites();
     };
+    const reset = () => {
+        pending?.abort();
+        pending = undefined;
+        available.clear();
+        checked.clear();
+        more.disabled = false;
+    };
+    const load = async () => {
+        const ids = remaining(favorites()).slice(0, 50);
+        if (pending || ids.length === 0) return true;
+        const controller = new globalThis.AbortController();
+        pending = controller;
+        more.disabled = true;
+        status.textContent = 'Carregando favoritos…';
+        status.hidden = false;
+        try {
+            const response = await globalThis.fetch(library.dataset.library, {
+                method: 'POST', signal: controller.signal,
+                headers: {
+                    'Content-Type': 'application/json', Accept: 'application/json',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
+                },
+                body: JSON.stringify({ ids }),
+            });
+            if (!response.ok) throw new Error('Lista indisponível');
+            const template = document.createElement('template');
+            template.innerHTML = await response.text();
+            if (controller.signal.aborted) return false;
+            for (const row of template.content.children) {
+                available.set(row.dataset.id, row);
+                if (row.dataset.legacyId) available.set(row.dataset.legacyId, row);
+            }
+            for (const id of ids) checked.add(id);
+            render();
+            return true;
+        } catch {
+            if (!controller.signal.aborted) {
+                status.textContent = 'Não foi possível carregar os favoritos. Tente novamente.';
+                status.hidden = false;
+            }
+            return false;
+        } finally {
+            if (pending === controller) {
+                pending = undefined;
+                more.disabled = false;
+            }
+        }
+    };
+    more.addEventListener('click', load);
     clear.addEventListener('click', () => {
         clearDialog.returnValue = '';
         clearDialog.showModal();
@@ -97,6 +147,7 @@ export function initLibrary(document) {
         if (clearDialog.returnValue !== 'clear') return;
         try {
             for (const key of ['list', 'viewing', ...Object.keys(playbackDefaults)]) storage().removeItem('cine.' + key);
+            reset();
             render();
             status.textContent = 'Dados deste navegador apagados. Sua lista está vazia.';
             status.focus();
@@ -130,15 +181,19 @@ export function initLibrary(document) {
                 || !Object.entries(playbackDefaults).every(([key, value]) => writeLocal(key, typeof data[key] === 'boolean' ? data[key] : value))) {
                 throw new Error('Armazenamento indisponível');
             }
+            reset();
             render();
-            status.textContent = 'Dados locais importados.';
-            status.hidden = false;
-            status.focus();
+            if (await load()) {
+                status.textContent = 'Dados locais importados.';
+                status.hidden = false;
+                status.focus();
+            }
         } catch {
             status.textContent = 'O arquivo de dados não pôde ser importado.';
             status.hidden = false;
         }
     });
     render();
+    void load();
     return updateFavorites;
 }

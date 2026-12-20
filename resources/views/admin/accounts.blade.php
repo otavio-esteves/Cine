@@ -6,18 +6,8 @@
     @php
         $roleLabels = ['editor' => 'Editor', 'publisher' => 'Publicador', 'identity' => 'Gestão de contas'];
     @endphp
-    @if (session('invite'))
-        <div class="account-feedback editorial-invite-link" role="group" aria-labelledby="editorial-invite-message" tabindex="-1" data-account-feedback data-invite-link>
-            <x-icon name="check" />
-            <div>
-                <p id="editorial-invite-message">Convite individual válido por 24 horas. Entregue somente ao destinatário.</p>
-                <div class="editorial-invite-actions">
-                    <input type="url" value="{{ session('invite') }}" aria-label="Link do convite" readonly>
-                    <button class="btn editorial-compact" type="button" hidden>Copiar link</button>
-                </div>
-                <p class="editorial-copy-status" role="status"></p>
-            </div>
-        </div>
+    @if (session('account_status'))
+        <x-account-feedback :message="session('account_status')" />
     @endif
 
     <div class="editorial-stack">
@@ -87,8 +77,26 @@
                         <label><input type="checkbox" name="roles[]" value="{{ $role }}" @checked(in_array($role, (array) old('roles', []), true))> {{ $roleLabels[$role] }}</label>
                     @endforeach
                 </fieldset>
-                <button class="btn primary">Gerar convite</button>
+                <button class="btn primary">Enviar convite</button>
             </form>
         </section>
+        @if ($pendingInvites->isNotEmpty())
+            <section class="editorial-panel" aria-labelledby="convites-pendentes">
+                <div class="editorial-section-heading">
+                    <h2 id="convites-pendentes">Convites pendentes</h2>
+                </div>
+                <div class="editorial-panel-body editorial-stack">
+                    @foreach ($pendingInvites as $invite)
+                        <form class="editorial-form" method="post" action="{{ route('identity.invites.revoke', $invite->id) }}">
+                            @csrf
+                            @method('DELETE')
+                            <span>{{ $invite->email }}</span>
+                            <button class="btn" aria-label="Revogar convite para {{ $invite->email }}">Revogar convite</button>
+                        </form>
+                    @endforeach
+                    {{ $pendingInvites->links() }}
+                </div>
+            </section>
+        @endif
     </div>
 @endsection
