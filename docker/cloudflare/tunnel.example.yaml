@@ -1,0 +1,10 @@
+tunnel: 00000000-0000-4000-8000-000000000000
+credentials-file: /etc/cloudflared/cine-tunnel.json
+
+ingress:
+  - hostname: cine.example.invalid
+    path: ^/__cine/vod/allowed(/|$)
+    service: http_status:404
+  - hostname: cine.example.invalid
+    service: unix:/run/cine/edge.sock
+  - service: http_status:404

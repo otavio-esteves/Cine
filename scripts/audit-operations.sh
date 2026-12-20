@@ -28,9 +28,15 @@ done
 "${gpg_audit[@]}" --decrypt "$audit_dir/episode.gpg" |
     "${audit_compose[@]}" exec -T vod python3 service.py restore-original "$episode_version" "$episode_hash"
 DB_DATABASE=cine_restore "${audit_compose[@]}" up -d --no-deps --wait --wait-timeout 90 app
-"${audit_compose[@]}" run --rm --no-deps -e CINE_CATALOG_AUDIT_URL=http://web:8080 e2e node --test tests/integration/restored.test.mjs
-printf 'Restauração sintética: %s s. Intervalo entre cópia e recuperação solicitada: %s s.\n' \
-    "$((SECONDS - restore_start))" "$((restore_start - backup_time))"
+playback_status=0
+"${audit_compose[@]}" run --rm --no-deps -e CINE_CATALOG_AUDIT_URL=http://web:8080 \
+    e2e node --test tests/integration/restored.test.mjs || playback_status=$?
+if ((playback_status == 0)); then
+    printf 'Restauração sintética validada em %s s. Intervalo entre cópia e recuperação solicitada de %s s.\n' \
+        "$((SECONDS - restore_start))" "$((restore_start - backup_time))"
+else
+    printf 'A verificação de mídia restaurada falhou com código %s. Os testes de TLS e reversão continuam.\n' "$playback_status" >&2
+fi
 "${audit_compose[@]}" up -d --no-deps --wait --wait-timeout 90 app
 
 export CINE_OPERATIONS_TLS_DIR="$audit_dir/tls"
@@ -57,4 +63,7 @@ printf 'O log registrou a rota de busca e omitiu a consulta.\n'
 source "$root/scripts/audit-rollback.sh"
 "${operations_compose[@]}" stop edge
 "${operations_compose[@]}" rm -f edge
+if ((playback_status != 0)); then
+    return "$playback_status"
+fi
 return "$performance_status"

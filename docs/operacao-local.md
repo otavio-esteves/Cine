@@ -13,7 +13,7 @@ Execute `bash scripts/audit-local.sh` a partir de uma cópia do repositório. S�
 
 ## Sessões e primeira conta
 
-No ambiente local normal, use `docker compose exec app php artisan cine:admin "Nome" usuario@dominio`. O comando solicita a senha em terminal e funciona enquanto o banco estiver sem contas. Entre em `/login`, confirme a senha e ative o segundo fator em `/admin/security`. A confirmação encerra as sessões anteriores. Entre novamente com o segundo fator para usar o painel. A conta inicial pode gerar convites individuais de 24 horas e atribuir os papéis necessários.
+No ambiente local normal, use `docker compose exec app php artisan cine:admin "Nome" usuario@dominio`. O comando solicita a senha em terminal e funciona enquanto o banco estiver sem contas. Entre em `/login`, confirme a senha e ative o aplicativo autenticador em `/admin/security`. A confirmação encerra as sessões anteriores. Entre novamente com o segundo fator para usar o painel. Com SMTP, a gestão envia convites individuais de 24 horas diretamente ao destinatário e pode revogar convites pendentes. A migração expira os convites manuais anteriores.
 
 Para testar códigos por e-mail, inclua `-f compose.mail.yaml` no Compose local e inicie os serviços `app` e `mail`. Use **Segurança → Enviar código por e-mail** e abra a caixa de teste em `http://127.0.0.1:8025`. O Mailpit captura as mensagens no próprio ambiente.
 
@@ -77,7 +77,7 @@ O serviço de mídia recebe as rotas `/vod/play/` e `/vod/upload/` pela borda do
 - Para reprodução, aceite `GET /vod/play/{version}/{expiração}/{assinatura}/{arquivo}` apenas para os manifestos e segmentos HLS autorizados. A assinatura usa a mensagem `play|{version}|{expiração}`. Antes de entregar cada arquivo, consulte `GET /__cine/vod/allowed/{version}` na origem do Cine com o mesmo Bearer. Exija HTTP 204 e bloqueie a entrega em caso de erro, expiração ou indisponibilidade. Preserve a consulta mesmo ao usar cache interno.
 - Envie `POST /webhooks/media/gateway` ao Cine com JSON `id`, `version` e `environment` igual a `production`. Em `X-Cine-Timestamp`, inclua segundos Unix. Em `X-Cine-Signature`, use HMAC-SHA256 hexadecimal da concatenação `timestamp.corpo`, com `CINE_VOD_EVENT_KEY`. O Cine também consulta o estado para recuperar notificações perdidas.
 
-O `compose.production.yaml` configura a aplicação para esse contrato. O gateway de produção é externo ao Cine. Em homologação com a integração escolhida, use uma obra de teste e confirme upload, reprodução e legenda. Aqueça o cache do gateway, retire a obra e verifique a recusa de um segmento com uma autorização que ainda esteja dentro da validade. Registre o tempo até a primeira recusa e confira o bloqueio quando o gateway perde acesso à origem de autorização.
+O `compose.production.yaml` configura a aplicação para esse contrato. O gateway de produção é externo ao Cine. Configure `CINE_VOD_GATEWAY_IPS` com os endereços explícitos do gateway no caminho privado de autorização. Em homologação com a integração escolhida, use uma obra de teste e confirme upload, reprodução e legenda. Aqueça o cache do gateway, retire a obra e verifique a recusa de um segmento com uma autorização que ainda esteja dentro da validade. Registre o tempo até a primeira recusa e confira o bloqueio quando o gateway perde acesso à origem de autorização. O callback confirma o evento depois de persistir, a fila processa a versão correspondente e o agendador recupera eventos pendentes caso a fila fique indisponível. [Controles da borda](seguranca-implantacao.md)
 
 ## Perfil de carga
 

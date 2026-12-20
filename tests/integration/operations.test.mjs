@@ -10,6 +10,11 @@ test('ingresso TLS isolado, métricas e tempo de resposta local', { timeout: 300
     const base = new URL(env.CINE_OPERATIONS_URL);
     const probe = await fetch(new URL('/up', base));
     assert.equal(probe.status, 200);
+    assert.match(probe.headers.get('x-request-id') ?? '', /^[a-f0-9]{32}$/);
+    const controlled = new URL('/up?cine_verificar_borda=1', base);
+    assert.equal((await fetch(controlled)).status, 200);
+    assert.equal((await fetch(controlled)).status, 429);
+    assert.equal((await fetch(new URL('/up', base))).status, 200);
     const html = await (await fetch(base)).text();
     const css = html.match(/href="([^"]+\.css)"/)?.[1];
     assert.ok(css?.startsWith(base.origin + '/build/assets/'), css);
