@@ -36,3 +36,18 @@ with tempfile.TemporaryDirectory() as temporary:
     assert sorted(notifications) == sorted([missing.name, interrupted.name])
     assert not list(service.interrupted_uploads())
     print("Retomada do MKV, falha sem original e preservação de envio parcial verificadas.")
+
+    lock = service.operation(interrupted)
+    with lock:
+        assert service.remove_stored_video(interrupted) == 409
+    assert (interrupted / "source.mkv").is_file()
+    assert service.remove_stored_video(interrupted) == 204
+    assert not interrupted.exists() and service.deletion_marker(interrupted).is_file()
+    assert (partial / "upload.part").is_file()
+    assert service.remove_stored_video(interrupted) == 204
+    outside = service.ROOT / "preserve"
+    outside.mkdir()
+    link = service.asset(str(uuid4()))
+    link.symlink_to(outside, target_is_directory=True)
+    assert service.remove_stored_video(link) == 404 and outside.is_dir()
+    print("Exclusão de uma versão, repetição segura e proteção de arquivos em uso verificadas.")

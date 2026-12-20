@@ -18,13 +18,17 @@ from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from uuid import UUID, uuid4
+from weakref import WeakValueDictionary
 
+from storage_inventory import entry_state, storage_snapshot
 
 ROOT = Path(os.environ.get("CINE_VOD_STORAGE_PATH", "/tmp/cine-vod"))
 KEY = os.environ["CINE_VOD_KEY"].encode()
 EVENT_KEY = os.environ["CINE_VOD_EVENT_KEY"].encode()
 WORKER = threading.BoundedSemaphore(1)
 ENCODER = threading.Lock()
+OPERATIONS = WeakValueDictionary()
+OPERATIONS_GUARD = threading.Lock()
 CHUNK_LIMIT = 8 * 1024 * 1024
 LIMIT = int(os.environ.get("CINE_VOD_UPLOAD_MAX_BYTES", CHUNK_LIMIT))
 FULL_PLAYBACK = os.environ.get("CINE_VOD_FULL_PLAYBACK") == "true"
@@ -39,9 +43,23 @@ FILES = {
     "large.m3u8": "application/vnd.apple.mpegurl",
     "original.m3u8": "application/vnd.apple.mpegurl",
     "leve.m3u8": "application/vnd.apple.mpegurl",
+    "audio-original-index.m3u8": "application/vnd.apple.mpegurl",
+    "audio-original-full.m3u8": "application/vnd.apple.mpegurl",
+    "audio-original-light.m3u8": "application/vnd.apple.mpegurl",
+    "audio-track.m3u8": "application/vnd.apple.mpegurl",
+    "audio-init.mp4": "audio/mp4",
+    "audio-surround-index.m3u8": "application/vnd.apple.mpegurl",
+    "audio-surround-full.m3u8": "application/vnd.apple.mpegurl",
+    "audio-surround-light.m3u8": "application/vnd.apple.mpegurl",
+    "surround-track.m3u8": "application/vnd.apple.mpegurl",
+    "surround-init.mp4": "audio/mp4",
     "full-init.mp4": "video/mp4",
     "leve-init.mp4": "video/mp4",
 }
+AUDIO_CODECS = {"eac3": "ec-3", "ac3": "ac-3", "aac": "mp4a.40.2"}
+AUDIO_MASTERS = {f"audio-{kind}-{quality}.m3u8": (kind, path)
+                 for kind in ("original", "surround")
+                 for quality, path in (("index", None), ("full", "original.m3u8"), ("light", "leve.m3u8"))}
 
 
 def digest(key, value):
@@ -93,6 +111,42 @@ def original_hash(source):
 def existing_original(root):
     matroska = root / "source.mkv"
     return matroska if matroska.is_file() else root / "source.mp4"
+
+
+def operation(root):
+    with OPERATIONS_GUARD:
+        lock = OPERATIONS.get(root)
+        if lock is None:
+            lock = threading.Lock()
+            OPERATIONS[root] = lock
+        return lock
+
+
+def deletion_marker(root):
+    return ROOT / ".deleted" / root.name
+
+
+def remove_stored_video(root):
+    lock = operation(root)
+    if not lock.acquire(blocking=False):
+        return 409
+    try:
+        if root.is_symlink() or (root.exists() and not root.is_dir()):
+            return 404
+        if entry_state(root) == "processing":
+            return 409
+        if root.is_dir():
+            marker = deletion_marker(root)
+            marker.parent.mkdir(mode=0o700, exist_ok=True)
+            # A browser may still hold an upload ticket for this version.
+            marker.touch(exist_ok=True)
+            shutil.rmtree(root)
+        return 204
+    except OSError:
+        return 503
+    finally:
+        storage_snapshot.cache_clear()
+        lock.release()
 
 
 def input_options(source):
@@ -229,6 +283,182 @@ def variant_line(segments, video, name):
     return f"#EXT-X-STREAM-INF:BANDWIDTH={peak},AVERAGE-BANDWIDTH={average},RESOLUTION={video['width']}x{video['height']}\n{name}\n"
 
 
+def audio_start(source, timeout):
+    packets = subprocess.check_output([
+        "ffprobe", "-v", "error", *input_options(source), "-select_streams", "a:0",
+        "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", str(source),
+    ], timeout=timeout).decode().splitlines()
+    start = end = None
+    for packet in packets:
+        position, duration, *_ = packet.split(",")
+        position, duration = float(position), float(duration)
+        if not math.isfinite(position + duration) or (end is not None and abs(position - end) > 0.085):
+            return None
+        if start is None:
+            start = position
+        end = position + duration
+    return start
+
+
+def pad_dolby_start(source, path, audio, start, layout, timeout):
+    codec = audio["codec_name"]
+    rate = int(audio["sample_rate"])
+    tags = audio.get("tags", {})
+    bitrate = audio.get("bit_rate") or tags.get("BPS-eng") or tags.get("BPS") or "384000"
+    ffmpeg = ["ffmpeg", "-nostdin", "-v", "error"]
+    frames = round(start * rate / 1536)
+    # Prefix compatible silent frames, then copy the original packets verbatim.
+    with path.open("wb") as output:
+        subprocess.run([
+            *ffmpeg, "-f", "lavfi", "-i", f"anullsrc=r={rate}:cl={layout}",
+            "-c:a", codec, "-b:a", str(int(bitrate)), "-frames:a", str(frames), "-f", codec, "pipe:1",
+        ], stdout=output, check=True, timeout=timeout)
+        subprocess.run([
+            *ffmpeg, *input_options(source), "-i", str(source), "-map", "0:a:0", "-c:a", "copy", "-f", codec, "pipe:1",
+        ], stdout=output, check=True, timeout=timeout)
+
+
+def source_audio(source):
+    probe = json.loads(subprocess.check_output([
+        "ffprobe", "-v", "error", *input_options(source), "-select_streams", "a:0",
+        "-show_entries", "stream=codec_name,profile,channels,sample_rate,bit_rate:stream_tags=language,BPS,BPS-eng",
+        "-of", "json", str(source),
+    ], timeout=30))
+    return next(iter(probe["streams"]), None)
+
+
+def publish_audio(full, output, playlist, destination, video, audio, codec):
+    segments = playlist_segments(playlist)
+    if not segments:
+        raise ValueError("A faixa de áudio não gerou segmentos.")
+    language = audio.get("tags", {}).get("language", "")
+    info = {
+        "codec": codec, "channels": audio["channels"],
+        "language": language if re.fullmatch(r"[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*", language) else "und",
+        "bandwidth": math.ceil(max(size * 8 / length for length, size in segments)),
+        "video": variant_line(playlist_segments(full / "index.m3u8"), video, "original.m3u8"),
+    }
+    (output / "info.json").write_text(json.dumps(info))
+    try:
+        output.rename(destination)
+    except OSError:
+        if not destination.is_dir():
+            raise
+
+
+def prepare_original_audio(root, source, audio):
+    full = root / "full"
+    destination = full / "original-audio"
+    if destination.is_dir() or not audio:
+        return
+    codec = audio["codec_name"]
+    channels = audio.get("channels", 0)
+    if codec not in AUDIO_CODECS or (codec == "aac" and (audio.get("profile") != "LC" or channels <= 2)):
+        return
+    video, duration = playback_video(full / "index.m3u8")
+    timeout = max(180, duration * 2 + 120)
+    start = audio_start(source, timeout)
+    padding_layout = {1: "mono", 2: "stereo", 6: "5.1(side)"}.get(channels) if codec in ("eac3", "ac3") else None
+    if start is None or start < -0.085 or (start > 0.085 and padding_layout is None):
+        return
+    with tempfile.TemporaryDirectory(prefix=".original-audio-", dir=full) as temporary:
+        output = Path(temporary) / "original-audio"
+        output.mkdir()
+        playlist = output / "audio-track.m3u8"
+        inputs = [*input_options(source), "-i", str(source)]
+        if start > 0.085:
+            padded = Path(temporary) / f"padded.{codec}"
+            pad_dolby_start(source, padded, audio, start, padding_layout, timeout)
+            inputs = ["-protocol_whitelist", "file", "-f", codec, "-i", str(padded)]
+        subprocess.run([
+            "ffmpeg", "-nostdin", "-v", "error", *inputs,
+            "-map", "0:a:0", "-c:a", "copy", "-f", "hls", "-hls_time", "4", "-hls_playlist_type", "vod",
+            "-hls_segment_type", "fmp4", "-hls_segment_options", "movflags=+delay_moov",
+            "-hls_fmp4_init_filename", "audio-init.mp4", "-hls_segment_filename", str(output / "audio-%06d.m4s"),
+            str(playlist),
+        ], check=True, timeout=timeout)
+        publish_audio(full, output, playlist, destination, video, audio, AUDIO_CODECS[codec])
+
+
+def prepare_surround_audio(root, source, audio):
+    full = root / "full"
+    destination = full / "surround-audio"
+    if destination.is_dir() or not audio or audio.get("channels") not in (6, 8):
+        return
+    if audio["codec_name"] == "aac" and (full / "original-audio").is_dir():
+        return
+    video, duration = playback_video(full / "index.m3u8")
+    with tempfile.TemporaryDirectory(prefix=".surround-audio-", dir=full) as temporary:
+        output = Path(temporary) / "surround-audio"
+        output.mkdir()
+        playlist = output / "surround-track.m3u8"
+        layout = "5.1" if audio["channels"] == 6 else "7.1"
+        subprocess.run([
+            "ffmpeg", "-nostdin", "-v", "error", "-copyts", "-start_at_zero", *input_options(source), "-i", str(source),
+            "-map", "0:a:0", "-af", f"aresample=async=1:first_pts=0,channelmap=channel_layout={layout}",
+            "-c:a", "aac", "-aac_coder", "fast", "-ar", "48000",
+            "-b:a", "512k" if audio["channels"] == 6 else "640k", "-avoid_negative_ts", "disabled",
+            "-f", "hls", "-hls_time", "4", "-hls_playlist_type", "vod", "-hls_segment_type", "fmp4",
+            "-hls_fmp4_init_filename", "surround-init.mp4", "-hls_segment_filename", str(output / "surround-%06d.m4s"),
+            str(playlist),
+        ], check=True, timeout=max(180, duration * 2 + 120))
+        publish_audio(full, output, playlist, destination, video, audio, AUDIO_CODECS["aac"])
+
+
+def add_audio_renditions(root, source, prepare_tracks=(prepare_original_audio, prepare_surround_audio)):
+    try:
+        audio = source_audio(source)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"Não foi possível identificar a faixa de áudio: {error}", file=sys.stderr)
+        return
+    for prepare in prepare_tracks:
+        try:
+            prepare(root, source, audio)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f"Não foi possível preparar a faixa de áudio: {error}", file=sys.stderr)
+
+
+def audio_master(full, name):
+    available = {}
+    for kind in ("original", "surround"):
+        metadata = full / f"{kind}-audio/info.json"
+        if metadata.is_file():
+            available[kind] = json.loads(metadata.read_text())
+    if not available:
+        return None
+    header = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n"
+    if name == "index.m3u8":
+        for kind, info in available.items():
+            header += f'#EXT-X-SESSION-DATA:DATA-ID="com.cine.{kind}-audio",VALUE="{info["codec"]},{info["channels"]}"\n'
+        info = next(iter(available.values()))
+    else:
+        kind, selected = AUDIO_MASTERS[name]
+        info = available.get(kind)
+        if info is None:
+            return None
+    adaptive = full / "adaptive/index.m3u8"
+    variants = adaptive.read_text().splitlines()[3:] if adaptive.is_file() else info["video"].splitlines()
+    if name == "index.m3u8":
+        return (header + "\n".join(variants) + "\n").encode()
+    if selected is not None and selected not in variants:
+        return None
+    label, audio_path = ("Áudio original", "audio-track.m3u8") if kind == "original" else ("AAC multicanal", "surround-track.m3u8")
+    audio = (f'#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="{kind}",NAME="{label}",LANGUAGE="{info["language"]}",'
+             f'DEFAULT=YES,AUTOSELECT=YES,CHANNELS="{info["channels"]}",URI="{audio_path}"\n')
+    result = []
+    for attributes, path in zip(variants[::2], variants[1::2]):
+        if selected is not None and path != selected:
+            continue
+        init = full / ("full-init.mp4" if path == "original.m3u8" else "adaptive/leve-init.mp4")
+        _, marker, config = init.read_bytes().partition(b"avcC\x01")
+        if marker and len(config) >= 3:
+            attributes += f',CODECS="avc1.{config[:3].hex()},{info["codec"]}"'
+        attributes = re.sub(r"((?:AVERAGE-)?BANDWIDTH)=(\d+)",
+                            lambda match: f"{match[1]}={int(match[2]) + info['bandwidth']}", attributes)
+        result.extend((attributes + f',AUDIO="{kind}"', path))
+    return (header + audio + "\n".join(result) + "\n").encode()
+
+
 def adaptive_playback(root, prepared=None):
     full = root / "full"
     destination = full / "adaptive"
@@ -323,17 +553,19 @@ def convert(root, source, progress=None):
     checksum = original_hash(source)
     if FULL_PLAYBACK:
         full_playback(root, source, progress=progress)
+        add_audio_renditions(root, source, (prepare_original_audio,))
     else:
         preview(root, source, progress)
     stage(root, "processed", checksum)
 
 
-def add_light_variant(root):
+def add_playback_variants(root):
     if FULL_PLAYBACK:
         try:
             adaptive_playback(root)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             print(f"Não foi possível gerar a qualidade leve: {error}", file=sys.stderr)
+        add_audio_renditions(root, existing_original(root), (prepare_surround_audio,))
 
 
 def prepare_existing_full_playback(versions):
@@ -347,6 +579,7 @@ def prepare_existing_full_playback(versions):
         if not checksum or original_hash(source) != checksum:
             raise ValueError(f"O original de {root.name} difere do arquivo processado.")
         full_playback(root, source, prepared.get(checksum))
+        add_audio_renditions(root, source)
         adaptive_playback(root, prepared.get(checksum))
         prepared[checksum] = root / "full"
         print(f"Reprodução completa preparada para {root.name}.", flush=True)
@@ -366,18 +599,21 @@ def notify(version):
         pass  # The catalog polls the private status endpoint if delivery fails.
 
 
-def finish(root, source):
+def finish(root, source, lock):
     try:
+        try:
+            with ENCODER:
+                convert(root, source, lambda percent: stage(root, "processing", progress=percent))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            stage(root, "failed")
+            return
+        finally:
+            WORKER.release()
+            notify(root.name)
         with ENCODER:
-            convert(root, source, lambda percent: stage(root, "processing", progress=percent))
-    except (OSError, ValueError, subprocess.SubprocessError):
-        stage(root, "failed")
-        return
+            add_playback_variants(root)
     finally:
-        WORKER.release()
-        notify(root.name)
-    with ENCODER:
-        add_light_variant(root)
+        lock.release()
 
 
 def interrupted_uploads():
@@ -396,8 +632,10 @@ def resume_uploads(roots):
     for root in roots:
         source = existing_original(root)
         WORKER.acquire()
+        lock = operation(root)
+        lock.acquire()
         try:
-            finish(root, source)
+            finish(root, source, lock)
         except Exception as error:
             # finish releases WORKER even when the disk cannot record the failure.
             print(f"Falha na retomada de {root.name}: {error}", file=sys.stderr)
@@ -433,6 +671,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parts = self.path.removeprefix("/").split("/")
+        if parts == ["internal", "storage"]:
+            if not hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + KEY.decode()):
+                self.packet(404)
+                return
+            try:
+                payload = storage_snapshot(ROOT, int(time.monotonic() // 10))
+            except OSError:
+                self.packet(503)
+                return
+            self.packet(200, payload, "application/json")
+            return
         if len(parts) == 3 and parts[:2] == ["internal", "status"]:
             root = asset(parts[2])
             if root is None or not hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + KEY.decode()):
@@ -446,12 +695,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         name = parts[4]
         mime = FILES.get(name)
-        segment = re.fullmatch(r"(?:full|leve)-[0-9]{6}\.m4s", name) is not None
+        segment = re.fullmatch(r"(?:full|leve|audio|surround)-[0-9]{6}\.m4s", name) is not None
         if segment:
             mime = "video/iso.segment"
         elif mime is None and re.fullmatch(r"(small|large)-[0-9]{4}\.ts", name):
             mime = "video/mp2t"
         path = root / name
+        full = root / "full"
+        master = None
         if name == "index.m3u8" and (root / "full" / "adaptive" / name).is_file():
             path = root / "full" / "adaptive" / name
         elif name == "original.m3u8":
@@ -460,7 +711,13 @@ class Handler(BaseHTTPRequestHandler):
             path = root / "full" / "adaptive" / name
         elif name.startswith("full-") or (name == "index.m3u8" and (root / "full" / name).is_file()):
             path = root / "full" / name
-        if mime is None or status(root)["state"] != "processed" or not path.is_file():
+        elif name.startswith("audio-"):
+            path = full / "original-audio" / name
+        elif name.startswith("surround-"):
+            path = full / "surround-audio" / name
+        if name == "index.m3u8" or name in AUDIO_MASTERS:
+            master = audio_master(full, name)
+        if mime is None or status(root)["state"] != "processed" or (master is None and not path.is_file()):
             self.packet(404)
             return
         headers = {"Authorization": "Bearer " + KEY.decode()}
@@ -473,6 +730,9 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             self.packet(404)
             return
+        if master is not None:
+            self.packet(200, master, mime)
+            return
         if segment:
             with path.open("rb") as payload:
                 self.packet_headers(200, path.stat().st_size, mime)
@@ -483,6 +743,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         payload = segment_bytes(path) if mime == "video/mp2t" else path.read_bytes()
         self.packet(200, payload, mime)
+
+    def do_DELETE(self):
+        parts = self.path.removeprefix("/").split("/")
+        root = asset(parts[2]) if len(parts) == 3 and parts[:2] == ["internal", "storage"] else None
+        if root is None or not hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + KEY.decode()):
+            self.packet(404)
+            return
+        self.packet(remove_stored_video(root))
 
     def do_PUT(self):
         parts = self.path.removeprefix("/").split("/")
@@ -499,8 +767,16 @@ class Handler(BaseHTTPRequestHandler):
         if not WORKER.acquire(blocking=False):
             self.packet(429)
             return
+        lock = operation(root)
+        if not lock.acquire(blocking=False):
+            WORKER.release()
+            self.packet(409)
+            return
         source = None
         try:
+            if deletion_marker(root).exists():
+                self.packet(409)
+                return
             self.connection.settimeout(15)
             content_range = self.headers.get("Content-Range")
             if content_range is None:
@@ -509,13 +785,14 @@ class Handler(BaseHTTPRequestHandler):
                 code, source = self.receive_chunk(root, int(length), content_range, filename)
             if source is not None:
                 try:
-                    threading.Thread(target=finish, args=(root, source), daemon=True).start()
+                    threading.Thread(target=finish, args=(root, source, lock), daemon=True).start()
                 except RuntimeError:
                     source = None
                     stage(root, "failed")
                     code = 503
         finally:
             if source is None:
+                lock.release()
                 WORKER.release()
         self.packet(code)
 
@@ -608,7 +885,7 @@ def fixture(version, filename):
         "-pix_fmt", "yuv420p", "-c:a", "libopus" if source.suffix == ".mkv" else "aac", str(source),
     ], check=True, timeout=30)
     convert(root, source)
-    add_light_variant(root)
+    add_playback_variants(root)
 
 
 def restore_original(version, expected_hash):
@@ -632,7 +909,7 @@ def restore_original(version, expected_hash):
         if length == 0 or digest.hexdigest() != expected_hash:
             raise ValueError("Invalid restored original")
         convert(root, source)
-        add_light_variant(root)
+        add_playback_variants(root)
     except (OSError, ValueError, subprocess.SubprocessError):
         shutil.rmtree(root)
         raise
@@ -648,6 +925,14 @@ if __name__ == "__main__":
         restore_original(sys.argv[2], sys.argv[3])
     elif len(sys.argv) > 1 and sys.argv[1] == "prepare-full":
         prepare_existing_full_playback(sys.argv[2:])
+    elif len(sys.argv) > 2 and sys.argv[1] == "prepare-audio":
+        for version in sys.argv[2:]:
+            root = asset(version)
+            if root is None or status(root)["state"] != "processed":
+                raise ValueError(f"Vídeo indisponível: {version}")
+            add_audio_renditions(root, existing_original(root))
+            print(f"Áudio original: {(root / 'full/original-audio').is_dir()}; "
+                  f"AAC multicanal: {(root / 'full/surround-audio').is_dir()}", flush=True)
     else:
         with ThreadingHTTPServer(("0.0.0.0", 8099), Handler) as server:
             interrupted = list(interrupted_uploads())
