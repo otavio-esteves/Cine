@@ -169,6 +169,8 @@
   font-variant-numeric: tabular-nums;
 }
 .editorial-list #nova-obra { flex: none; min-height: 44px; }
+.editorial-publication-filter { flex: none; }
+.editorial-publication-filter .filter-options { inset-inline: 0 auto; }
 .editorial-search {
   display: flex;
   align-items: center;
@@ -231,6 +233,23 @@
 .editorial-empty h2 { color: var(--text); font-size: 16px; }
 .editorial-pagination { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px var(--editorial-space); border-top: 1px solid var(--editorial-border); color: var(--editorial-muted); font-size: 13px; }
 .editorial-pagination > div { display: flex; flex-wrap: wrap; justify-content: end; gap: 7px; }
+
+.editorial-storage-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 146px), 1fr)); gap: 12px; margin: 0; }
+.editorial-storage-metrics > div { display: grid; align-content: start; gap: 5px; padding: 13px; border: 1px solid var(--editorial-border); border-radius: 10px; background: var(--editorial-inset); }
+.editorial-storage-metrics dt, .editorial-storage-note, .editorial-storage-tools small { color: var(--editorial-muted); font-size: 12px; }
+.editorial-storage-metrics dd { margin: 0; }
+.editorial-storage-metrics dt + dd { font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.editorial-storage-metrics progress { display: block; width: 100%; height: 7px; accent-color: var(--accent); }
+.editorial-storage-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px var(--editorial-space); }
+.editorial-storage-list { list-style: none; margin: 0; padding: 0; }
+.editorial-storage-list > li { border-top: 1px solid var(--editorial-border); }
+.editorial-storage-list .editorial-disclosure > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; padding: 12px var(--editorial-space); }
+.editorial-storage-state { display: flex; flex-wrap: wrap; gap: 4px; }
+.editorial-storage-total { min-width: 7ch; text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) {
+  .editorial-storage-list .editorial-disclosure > summary { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .editorial-storage-state { grid-column: 1; grid-row: 2; }
+}
 
 .editorial-status {
   --status-color: #c5cdd8;
@@ -410,6 +429,13 @@ ul.editorial-publish-pending { padding-inline-start: 18px; }
   .editorial-sidebar a { width: auto; }
 }
 
+@media (max-width: 760px) {
+  .editorial-list .editorial-section-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .editorial-list :is(.editorial-section-title, .editorial-search:last-child), .editorial-publication-filter { grid-column: 1 / -1; }
+  .editorial-publication-filter { justify-self: start; }
+  .editorial-search input, .editorial-form :is(input:not([type=checkbox], [type=radio], [type=file]), select, textarea) { font-size: 16px; }
+}
+
 @media (max-width: 670px) {
   .editorial-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .editorial-topbar-actions .header-action { padding: 0 7px; }
@@ -417,13 +443,11 @@ ul.editorial-publish-pending { padding-inline-start: 18px; }
 }
 
 @media (max-width: 545px) {
-  .editorial-list .editorial-section-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 14px 12px; }
-  .editorial-list .editorial-section-title, .editorial-search:last-child { grid-column: 1 / -1; }
+  .editorial-list .editorial-section-heading { padding: 14px 12px; }
   .editorial-list .editorial-section-title { gap: 6px; }
   .editorial-list .editorial-section-title .editorial-icon { display: none; }
   .editorial-list #nova-obra { padding-inline: 12px; gap: 5px; font-size: 13px; }
   .editorial-search { padding-inline-start: 10px; }
-  .editorial-search input { font-size: 13px; }
   .editorial-file-form .editorial-publish-actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
   .editorial-file-form .editorial-publish-actions .btn { padding-inline: 6px; line-height: 1.2; white-space: normal; }
 }
@@ -447,7 +471,8 @@ ul.editorial-publish-pending { padding-inline-start: 18px; }
   .editorial-work { gap: 7px; }
   .editorial-work-name strong { font-size: 13px; }
   .editorial-work-name > span { font-size: 11px; }
-  .editorial-ficha .editorial-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .editorial-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .editorial-field-wide { grid-column: 1 / -1; }
   .editorial-topbar-actions .header-action:not(.header-avatar) span { display: none; }
   .editorial-topbar-actions .header-action:not(.header-avatar) { width: 40px; padding: 0; }
   .editorial-delete .btn { flex: auto; }

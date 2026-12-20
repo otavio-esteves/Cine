@@ -9,6 +9,13 @@
                 <h1 id="page-heading" tabindex="-1">{{ $section }}</h1>
                 @if ($titles->total()) <p class="browse-count">{{ $titles->total() }} {{ $titles->total() === 1 ? 'título' : 'títulos' }}</p> @endif
             </div>
+            @unless (request()->routeIs('catalog.search'))
+                <nav class="browse-types" aria-label="Tipos de conteúdo">
+                    @foreach (['browse' => 'Todos', 'films' => 'Filmes', 'series' => 'Séries', 'shorts' => 'Curtas'] as $key => $label)
+                        <a href="{{ route('catalog.'.$key) }}" @if (request()->routeIs('catalog.'.$key)) aria-current="page" @endif>{{ $label }}</a>
+                    @endforeach
+                </nav>
+            @endunless
             <div class="filter-controls" aria-label="Filtros do catálogo">
                 @if (request()->routeIs('catalog.search'))
                     <form class="browse-search" action="{{ route('catalog.search') }}" method="get" role="search">
@@ -62,16 +69,13 @@
         @elseif ($titles->isEmpty())
             <div class="empty"><x-icon name="search" /><p>Nenhum título encontrado.</p></div>
         @else
-            <ul @class(['result-grid', 'result-landscape' => $section === 'Curtas'])>
-                @foreach ($titles as $title)
-                    @include('catalog.card', ['poster' => $section !== 'Curtas'])
-                @endforeach
-            </ul>
+            @include('catalog.browse-items')
             @if ($titles->hasPages())
-                <nav aria-label="Paginação" class="browse-more actions">
+                <p class="catalog-page-status" role="status" data-page-status hidden></p>
+                <nav aria-label="Paginação" class="browse-more actions" data-page-fallback>
                     @if ($titles->previousPageUrl()) <a class="btn" href="{{ $titles->previousPageUrl() }}"><x-icon name="left" /> Anterior</a> @endif
                     <span>Página {{ $titles->currentPage() }} de {{ $titles->lastPage() }}</span>
-                    @if ($titles->nextPageUrl()) <a class="btn" href="{{ $titles->nextPageUrl() }}">Próxima <x-icon name="right" /></a> @endif
+                    @if ($titles->nextPageUrl()) <a class="btn" href="{{ $titles->nextPageUrl() }}" data-next-page>Próxima <x-icon name="right" /></a> @endif
                 </nav>
             @endif
         @endif

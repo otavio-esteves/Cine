@@ -1,3 +1,10 @@
+@php
+    $introPage = match (true) {
+        request()->routeIs('catalog.home') => 'home',
+        request()->routeIs('catalog.tv') => 'tv',
+        default => 'other',
+    };
+@endphp
 <!doctype html>
 <html lang="pt-BR">
 <head>
@@ -6,10 +13,17 @@
     <meta name="theme-color" content="#000000">
     <meta name="csrf-token" content="{{ csrf_token() }}">
     <title>@yield('title', 'Catálogo') · cinne</title>
+    <link rel="icon" type="image/svg+xml" href="{{ Vite::asset('resources/images/cinne-icon.svg') }}">
+    @if ($introPage !== 'other')
+        <link rel="preload" as="image" href="{{ Vite::asset('resources/images/cinne-intro.webp') }}" media="(prefers-reduced-motion: no-preference)">
+    @endif
     @vite(['resources/css/app.css', 'resources/js/app.js'])
     @stack('head')
 </head>
 <body class="@yield('body-class', 'editorial')">
+    <template data-catalog-intro="{{ $introPage }}">
+        @include('catalog.intro')
+    </template>
     @section('shell')
         <a class="skip" href="#principal">Pular para o conteúdo</a>
         <header class="editorial-header">

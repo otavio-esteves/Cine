@@ -13,5 +13,9 @@ export default defineConfig({
         cors: { origin: appOrigin },
         hmr: { host: origin.hostname, clientPort: Number(origin.port) },
     },
-    plugins: [laravel({ input: ['resources/css/app.css', 'resources/js/app.js', 'resources/js/player.js'], refresh: true })],
+    plugins: [laravel({
+        input: ['resources/css/app.css', 'resources/js/app.js', 'resources/js/player.js'],
+        assets: 'resources/images/cinne-icon.svg',
+        refresh: true,
+    })],
 });

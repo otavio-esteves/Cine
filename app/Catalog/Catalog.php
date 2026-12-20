@@ -10,6 +10,8 @@ use stdClass;
 
 final class Catalog
 {
+    private const LOCAL_HOSTS = ['localhost', '127.0.0.1', '::1', '[::1]'];
+
     public static function normalize(string $value): string
     {
         return Str::lower(Str::ascii(trim($value), 'pt'));
@@ -17,26 +19,62 @@ final class Catalog
 
     public function titles(): Builder
     {
+        return $this->titleQuery(false);
+    }
+
+    public function visibleTitles(): Builder
+    {
+        return $this->titleQuery($this->previewEnabled());
+    }
+
+    public function previewEnabled(): bool
+    {
+        return self::previewHost() && filter_var(config('cine.catalog_preview'), FILTER_VALIDATE_BOOLEAN);
+    }
+
+    public static function imdbRatingsVisible(): bool
+    {
+        return self::imdbLinksVisible() && in_array(request()->getHost(), self::LOCAL_HOSTS, true);
+    }
+
+    public static function imdbLinksVisible(): bool
+    {
+        return self::previewHost() && filter_var(config('cine.imdb_ratings'), FILTER_VALIDATE_BOOLEAN);
+    }
+
+    private static function previewHost(): bool
+    {
+        return app()->environment('local', 'testing')
+            && in_array(request()->getHost(), [...self::LOCAL_HOSTS, config('cine.catalog_preview_host')], true);
+    }
+
+    private function titleQuery(bool $preview): Builder
+    {
         return DB::table('titles')
-            ->where('titles.published_at', '<=', now())
             ->whereNull('titles.withdrawn_at')
             ->whereExists(AvailableMedia::query('art')->selectRaw('1')->whereColumn('media_versions.id', 'titles.active_art_id')->whereColumn('media_versions.title_id', 'titles.id'))
-            ->where(function (Builder $query): void {
-                $query->where(fn (Builder $film) => $film->where('titles.type', 'film')
-                    ->whereExists(AvailableMedia::query('video')->selectRaw('1')->whereColumn('media_versions.id', 'titles.active_video_id')->whereColumn('media_versions.title_id', 'titles.id')))
-                    ->orWhere(fn (Builder $series) => $series->where('titles.type', 'series')
-                        ->whereExists($this->episodes()->selectRaw('1')->whereColumn('seasons.title_id', 'titles.id')));
+            ->where(function (Builder $query) use ($preview): void {
+                $query->where(fn (Builder $live) => $live->where('titles.published_at', '<=', now())
+                    ->where(function (Builder $playable): void {
+                        $playable->where(fn (Builder $film) => $film->where('titles.type', 'film')
+                            ->whereExists(AvailableMedia::query('video')->selectRaw('1')->whereColumn('media_versions.id', 'titles.active_video_id')->whereColumn('media_versions.title_id', 'titles.id')))
+                            ->orWhere(fn (Builder $series) => $series->where('titles.type', 'series')
+                                ->whereExists($this->episodes()->selectRaw('1')->whereColumn('seasons.title_id', 'titles.id')));
+                    }));
+                if ($preview) {
+                    $query->orWhere('titles.legacy_id', 'like', 'tmdb-%');
+                }
             });
     }
 
-    public function episodes(): Builder
+    public function episodes(bool $preview = false): Builder
     {
         return DB::table('episodes')->join('seasons', 'episodes.season_id', '=', 'seasons.id')
             ->where('seasons.published_at', '<=', now())
             ->whereNull('seasons.withdrawn_at')
-            ->where('episodes.published_at', '<=', now())
             ->whereNull('episodes.withdrawn_at')
-            ->whereExists(AvailableMedia::query('video')->selectRaw('1')->whereColumn('media_versions.id', 'episodes.active_video_id')->whereColumn('media_versions.episode_id', 'episodes.id'));
+            ->when(! $preview, fn (Builder $query) => $query->where('episodes.published_at', '<=', now())
+                ->whereExists(AvailableMedia::query('video')->selectRaw('1')->whereColumn('media_versions.id', 'episodes.active_video_id')->whereColumn('media_versions.episode_id', 'episodes.id')));
     }
 
     public function title(string $slug): stdClass

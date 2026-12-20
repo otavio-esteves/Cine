@@ -8,7 +8,7 @@
                             <a class="editorial-work" href="{{ route('admin.title', $item->id) }}">
                                 <span class="editorial-thumb" aria-hidden="true">
                                     @if ($covers->has($item->id))
-                                        <img src="{{ route('catalog.art', $covers->get($item->id)) }}" alt="" loading="lazy" width="58" height="48">
+                                        <img src="{{ $covers->get($item->id) }}" alt="" loading="lazy" width="58" height="48">
                                     @else
                                         <x-icon name="{{ $item->type === 'series' ? 'grid' : 'film' }}" />
                                     @endif
@@ -28,7 +28,7 @@
             </tbody>
         </table>
         @include('admin.pagination', ['paginator' => $titles])
-    @elseif ($term !== '')
+    @elseif ($term !== '' || $publicationFilter !== '')
         <div class="editorial-empty">
             <span class="editorial-icon"><x-icon name="search" /></span>
             <h2>Nenhuma obra encontrada</h2>

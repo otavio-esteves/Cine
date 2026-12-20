@@ -9,6 +9,25 @@ use Illuminate\Support\Facades\Http;
 
 uses(DatabaseTransactions::class);
 
+it('transmite apenas filmes publicados e encontra a mesma posição ao sintonizar o Cinne TV', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $this->travelTo(now()->setTimestamp(1_800_000_005));
+
+    $this->get('/')->assertOk()->assertSee('Cinne TV');
+    $this->get('/tv')->assertOk()->assertSee('Ao vivo')->assertSee('Estação das Orquídeas')
+        ->assertSee('data-tv-position="5"', false)->assertDontSee('data-player-seek', false);
+    $this->getJson('/tv')->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+        ->assertJsonPath('position', 5)->assertJsonPath('remaining', 25)
+        ->assertJsonPath('name', 'Estação das Orquídeas')->assertJsonPath('upNext', 'Estação das Orquídeas');
+    $this->travel(26)->seconds();
+    $this->getJson('/tv')->assertOk()->assertJsonPath('position', 1)->assertJsonPath('remaining', 29);
+    $this->get('/watch/estacao-das-orquideas')->assertOk()->assertSee('data-player-seek', false);
+
+    DB::table('titles')->where('id', AuditCatalogSeeder::FILM)->update(['withdrawn_at' => now()]);
+    $this->get('/tv')->assertOk()->assertSee('A programação está indisponível');
+    $this->getJson('/tv')->assertNotFound();
+});
+
 it('emite autorização renovável e encerra catálogo, arte, vídeo e legendas ao retirar a obra', function () {
     $this->seed(AuditCatalogSeeder::class);
     $version = AuditCatalogSeeder::VIDEO;

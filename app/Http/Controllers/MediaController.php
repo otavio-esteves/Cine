@@ -6,6 +6,7 @@ use App\Catalog\Catalog;
 use App\Editorial\MediaRegistration;
 use App\Editorial\Publication;
 use App\Vod\VodGateway;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,7 +19,7 @@ final class MediaController
     public function art(string $version, Catalog $catalog): Response
     {
         $content = DB::table('art_contents')->where('version_id', $version)
-            ->whereExists($catalog->titles()->selectRaw('1')->whereColumn('titles.active_art_id', 'art_contents.version_id'))
+            ->whereExists($catalog->visibleTitles()->selectRaw('1')->whereColumn('titles.active_art_id', 'art_contents.version_id'))
             ->first(['mime_type', 'encoded']);
 
         return $this->coverResponse($content);
@@ -44,7 +45,7 @@ final class MediaController
             ->header('X-Content-Type-Options', 'nosniff');
     }
 
-    public function store(Request $request, string $title, Publication $publication, VodGateway $vod, MediaRegistration $registration): RedirectResponse
+    public function store(Request $request, string $title, Publication $publication, VodGateway $vod, MediaRegistration $registration): JsonResponse|RedirectResponse
     {
         Gate::authorize('editorial', 'editor');
         $data = $request->validate([
@@ -65,6 +66,15 @@ final class MediaController
 
             return $registration->register($title, $actor, $data['kind'], $data['kind'] === 'art' ? 'art' : $vod->provider(), $data['source_ref'], $data['image'] ?? null, $episode);
         });
+
+        if ($request->expectsJson() && $data['kind'] === 'video') {
+            $destination = route('admin.title', array_filter(['title' => $title, 'episode' => $episode, 'envio' => $id]));
+
+            return response()->json([
+                'destination' => $episode === null ? $destination : $destination.'#episodio-'.$episode,
+                'ticketUrl' => route('admin.video.ticket', ['title' => $title, 'version' => $id]),
+            ]);
+        }
 
         return to_route('admin.title', ['title' => $title, 'envio' => $id]);
     }

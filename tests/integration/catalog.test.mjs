@@ -50,7 +50,7 @@ test('busca, ficha, foco, links antigos e lista local no Laravel', { skip: !env.
         await page.goto('/#titulo/fixture-estacao');
         await page.waitForURL('**/title/estacao-das-orquideas');
         await page.goto('/');
-        await page.getByRole('heading', { name: 'Destaques do catálogo' }).waitFor();
+        await page.locator('.hero [data-slide]:visible').waitFor();
         await page.getByRole('link', { name: 'Buscar', exact: true }).click();
         await page.getByRole('searchbox', { name: 'Buscar no catálogo' }).fill('estacao');
         await page.getByRole('dialog').getByRole('link', { name: /Estação das Orquídeas/ }).waitFor();
@@ -73,6 +73,109 @@ test('busca, ficha, foco, links antigos e lista local no Laravel', { skip: !env.
         await mobile.getByRole('link', { name: 'Explorar' }).click();
         await page.getByRole('heading', { name: 'Explorar' }).waitFor();
         assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390);
+    } finally {
+        await browser.close();
+    }
+});
+
+test('a navegação e os filtros cabem em um celular de 320 px', { skip: !env.CINE_CATALOG_AUDIT_URL }, async () => {
+    const browser = await chromium.launch();
+    try {
+        const page = await browser.newPage({
+            baseURL: env.CINE_CATALOG_AUDIT_URL,
+            viewport: { width: 320, height: 568 },
+            isMobile: true,
+            hasTouch: true,
+            reducedMotion: 'reduce',
+        });
+        await page.goto('/');
+        await page.getByRole('link', { name: 'Cinne TV' }).waitFor();
+        await page.getByRole('navigation', { name: 'Navegação principal' })
+            .getByRole('link', { name: 'Explorar' }).tap();
+        const types = page.getByRole('navigation', { name: 'Tipos de conteúdo' });
+        await types.getByRole('link', { name: 'Séries' }).tap();
+        assert.equal(await types.getByRole('link', { name: 'Séries' }).getAttribute('aria-current'), 'page');
+
+        await page.goto('/search?q=estacao');
+        const menus = page.locator('.browse .filter-menu');
+        assert.equal(await menus.count(), 2);
+        for (const menu of await menus.all()) {
+            const trigger = menu.locator('summary');
+            await trigger.tap();
+            const options = await menu.locator('.filter-options').boundingBox();
+            assert.ok(options && options.x >= 0 && options.x + options.width <= 320);
+            await trigger.tap();
+        }
+        assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 320);
+    } finally {
+        await browser.close();
+    }
+});
+
+test('a abertura do Cinne aparece ao iniciar o catálogo, entrar e sair da TV', { skip: !env.CINE_CATALOG_AUDIT_URL }, async () => {
+    const browser = await chromium.launch();
+    try {
+        const page = await browser.newPage({
+            baseURL: env.CINE_CATALOG_AUDIT_URL,
+            viewport: { width: 390, height: 844 },
+            isMobile: true,
+            hasTouch: true,
+        });
+        const image = page.waitForResponse(/\/cinne-intro[^/]*\.webp$/);
+        await page.goto('/', { waitUntil: 'domcontentloaded' });
+        const intro = page.locator('.catalog-intro');
+        await intro.waitFor({ state: 'visible' });
+        assert.ok((await image).ok());
+        await intro.locator('path').last().evaluate(element =>
+            element.getAnimations().find(animation => animation.animationName === 'catalog-intro-ink').finished);
+        assert.equal(await intro.evaluate(element => globalThis.getComputedStyle(element).opacity), '1');
+        await intro.waitFor({ state: 'hidden' });
+
+        const brand = page.getByRole('link', { name: 'cinne, início' }).first();
+        await brand.tap();
+        assert.equal(await intro.count(), 0);
+
+        const nav = page.getByRole('navigation', { name: 'Navegação principal' });
+        await nav.getByRole('link', { name: 'Explorar' }).tap();
+        await page.waitForURL('**/explorar');
+        assert.equal(await intro.count(), 0);
+        await page.locator('.card-main').first().tap();
+        await page.waitForURL('**/title/*');
+        assert.equal(await intro.count(), 0);
+        const titleUrl = page.url();
+        await brand.tap();
+        await page.waitForURL('**/');
+        assert.equal(await intro.count(), 0);
+
+        const directTitle = await browser.newPage();
+        await directTitle.goto(titleUrl);
+        await directTitle.getByRole('link', { name: 'cinne, início' }).first().click();
+        await directTitle.waitForURL('**/');
+        assert.equal(await directTitle.locator('.catalog-intro').count(), 0);
+        await directTitle.close();
+
+        await page.getByRole('link', { name: 'Cinne TV' }).tap();
+        await page.waitForURL('**/tv');
+        await intro.waitFor({ state: 'visible' });
+        await page.goBack();
+        await intro.waitFor({ state: 'visible' });
+        await page.goForward();
+        await intro.waitFor({ state: 'visible' });
+        await page.reload();
+        assert.equal(await intro.count(), 0);
+        const exit = page.locator('[data-tv] .player-back').or(brand);
+        await exit.tap();
+        await page.waitForURL('**/');
+        await intro.waitFor({ state: 'visible' });
+
+        await brand.tap();
+        assert.equal(await intro.count(), 0);
+
+        const reduced = await browser.newPage({ baseURL: env.CINE_CATALOG_AUDIT_URL, reducedMotion: 'reduce' });
+        for (const path of ['/', '/tv']) {
+            await reduced.goto(path);
+            assert.equal(await reduced.locator('.catalog-intro').isVisible(), false);
+        }
     } finally {
         await browser.close();
     }

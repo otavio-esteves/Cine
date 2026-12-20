@@ -1,7 +1,48 @@
 import Alpine from '@alpinejs/csp';
+import { initCatalogPagination } from './catalog-pagination.js';
 import { initLibrary, playbackDefaults, readLocal, writeLocal } from './library.js';
 
 const { document, location, history, matchMedia } = globalThis;
+
+function initCatalogIntro() {
+    const template = document.querySelector('template[data-catalog-intro]');
+    if (!template) return;
+    const current = template.dataset.catalogIntro;
+
+    function onArrival() {
+        let previous;
+        try {
+            const key = 'cine.intro.page';
+            previous = globalThis.sessionStorage.getItem(key);
+            globalThis.sessionStorage.setItem(key, current);
+        } catch {
+            return;
+        }
+
+        const openingHome = previous === null && current === 'home';
+        const changingTvMode = (previous === 'tv') !== (current === 'tv');
+        if ((!openingHome && !changingTvMode) || !matchMedia('(prefers-reduced-motion: no-preference)').matches) return;
+
+        const intro = template.content.firstElementChild.cloneNode(true);
+        const finish = () => {
+            intro.remove();
+            globalThis.removeEventListener('pagehide', finish);
+        };
+        template.before(intro);
+        const animation = intro.getAnimations().find(item => item.animationName === 'catalog-intro-out');
+        if (!animation) {
+            finish();
+            return;
+        }
+        globalThis.addEventListener('pagehide', finish);
+        void animation.finished.then(finish, finish);
+    }
+
+    onArrival();
+    globalThis.addEventListener('pageshow', event => {
+        if (event.persisted) onArrival();
+    });
+}
 
 Alpine.data('highlights', () => ({
     index: 0,
@@ -122,18 +163,21 @@ function resolveLegacy() {
     return false;
 }
 
-function initFocus() {
+function initFocus(loadThrough) {
     const key = location.pathname + location.search;
     document.addEventListener('click', event => {
         const link = event.target.closest?.('[data-title-link]');
         if (link && !event.metaKey && !event.ctrlKey) {
-            history.replaceState({ ...history.state, cineFocus: link.dataset.titleLink, cinePath: key }, '');
+            const page = Number(link.closest('[data-loaded-page]')?.dataset.loadedPage) || null;
+            history.replaceState({ ...history.state, cineFocus: link.dataset.titleLink, cinePath: key, cinePage: page }, '');
         }
     });
-    const restore = () => {
+    const restore = async () => {
         if (history.state?.cinePath === key) {
-            const link = [...document.querySelectorAll('[data-title-link]')].find(item => item.dataset.titleLink === history.state.cineFocus && !item.closest('[hidden]'));
-            link?.focus();
+            const findLink = () => [...document.querySelectorAll('[data-title-link]')]
+                .find(item => item.dataset.titleLink === history.state.cineFocus && !item.closest('[hidden]'));
+            if (!findLink() && history.state.cinePage) await loadThrough?.(history.state.cinePage);
+            findLink()?.focus();
         } else if (location.pathname.startsWith('/title/') || ['/search', '/explorar', '/filmes', '/series', '/curtas'].includes(location.pathname)) {
             const episodes = location.hash === '#episodes-title' ? document.getElementById('episodes-title') : null;
             (episodes ?? document.getElementById('page-heading'))?.focus();
@@ -142,8 +186,10 @@ function initFocus() {
     globalThis.addEventListener('pageshow', restore);
 }
 
-function initShelves() {
-    for (const shelf of document.querySelectorAll('[data-shelf]')) {
+const shelfObservers = new WeakMap();
+
+function initShelves(scope = document) {
+    for (const shelf of scope.querySelectorAll('[data-shelf]')) {
         const track = shelf.querySelector('[data-shelf-track]');
         const controls = shelf.querySelector('[data-shelf-controls]');
         const [back, next] = controls.querySelectorAll('button');
@@ -158,9 +204,25 @@ function initShelves() {
             if (step) track.scrollBy({ left: Number(step) * track.clientWidth, behavior: 'auto' });
         });
         track.addEventListener('scroll', update, { passive: true });
-        new globalThis.ResizeObserver(update).observe(track);
+        const observer = new globalThis.ResizeObserver(update);
+        observer.observe(track);
+        shelfObservers.set(track, observer);
         update();
     }
+}
+
+function recycleTimeline(list) {
+    const excess = list.children.length - 12;
+    if (excess < 1) return;
+    const batches = Array.from(list.children);
+    const anchor = batches[excess];
+    const before = anchor.getBoundingClientRect().top;
+    for (const batch of batches.slice(0, excess)) {
+        if (batch.getBoundingClientRect().bottom > -globalThis.innerHeight || batch.contains(document.activeElement)) break;
+        for (const track of batch.querySelectorAll('[data-shelf-track]')) shelfObservers.get(track)?.disconnect();
+        batch.remove();
+    }
+    globalThis.scrollBy({ top: anchor.getBoundingClientRect().top - before, behavior: 'instant' });
 }
 
 function initSearch() {
@@ -271,12 +333,16 @@ if (toast) {
 
 const workSearch = document.querySelector('.editorial-search');
 if (workSearch) {
-    const input = workSearch.querySelector('input');
+    const input = workSearch.elements.namedItem('q');
+    const publication = workSearch.elements.namedItem('publicacao');
+    const picker = document.querySelector('[data-publication-picker]');
+    const publicationLabel = picker.querySelector('[data-publication-label]');
+    const publicationLinks = picker.querySelectorAll('[data-publication-option]');
     let results = document.getElementById('work-results');
     const count = document.querySelector('.editorial-count');
     const summary = document.querySelector('[data-work-summary]');
     const error = document.querySelector('.editorial-search-error');
-    let displayed = input.defaultValue.trim();
+    let displayed = { term: input.defaultValue.trim(), status: publication.value };
     let pending;
     let timer;
 
@@ -288,11 +354,18 @@ if (workSearch) {
         error.hidden = true;
     }
 
-    async function searchWorks() {
-        const term = input.value.trim();
-        if (term === displayed) return;
+    function searchUrl(term, status) {
         const url = new globalThis.URL(workSearch.action);
         if (term) url.searchParams.set('q', term);
+        if (status) url.searchParams.set('publicacao', status);
+        return url;
+    }
+
+    async function searchWorks() {
+        const term = input.value.trim();
+        const status = publication.value;
+        if (term === displayed.term && status === displayed.status) return;
+        const url = searchUrl(term, status);
         const request = new globalThis.AbortController();
         pending = request;
         results.setAttribute('aria-busy', 'true');
@@ -310,7 +383,15 @@ if (workSearch) {
             count.textContent = next.dataset.total;
             summary.textContent = next.dataset.summary;
             history.replaceState(history.state, '', url);
-            displayed = term;
+            displayed = { term, status };
+            for (const link of publicationLinks) {
+                const value = link.dataset.publicationOption;
+                link.href = searchUrl(term, value);
+                if (value === status) {
+                    link.setAttribute('aria-current', 'true');
+                    publicationLabel.textContent = link.querySelector('span').textContent;
+                } else link.removeAttribute('aria-current');
+            }
         } catch {
             if (request === pending) error.hidden = false;
         } finally {
@@ -327,6 +408,16 @@ if (workSearch) {
     }
     input.addEventListener('input', scheduleSearch);
     input.addEventListener('compositionend', scheduleSearch);
+    picker.addEventListener('click', event => {
+        const link = event.target.closest('[data-publication-option]');
+        if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        publication.value = link.dataset.publicationOption;
+        picker.open = false;
+        picker.querySelector('summary').focus();
+        cancelSearch();
+        void searchWorks();
+    });
     workSearch.addEventListener('submit', event => {
         if (!error.hidden) return;
         event.preventDefault();
@@ -356,8 +447,12 @@ if (preferences) {
 }
 
 if (!resolveLegacy()) {
-    initLibrary(document);
-    initFocus();
+    initCatalogIntro();
+    const updateFavorites = initLibrary(document);
+    initFocus(initCatalogPagination(document, batch => {
+        updateFavorites(batch);
+        initShelves(batch);
+    }, recycleTimeline));
     initShelves();
     initSearch();
     const header = document.querySelector('[data-site-header]');
@@ -474,7 +569,7 @@ for (const picker of categoryPickers) {
     });
 }
 
-const editorialPickers = document.querySelectorAll('[data-category-picker], [data-type-picker]');
+const editorialPickers = document.querySelectorAll('[data-category-picker], [data-type-picker], [data-publication-picker]');
 for (const picker of editorialPickers) {
     const close = () => {
         picker.open = false;
@@ -502,7 +597,7 @@ if (editorialPickers.length > 0) {
 for (const form of document.querySelectorAll('[data-editorial-upload]')) {
     const input = form.querySelector('[data-video-file]');
     const status = form.querySelector('[role=status]');
-    const actions = form.querySelectorAll('.editorial-publish-actions button');
+    const actions = form.querySelectorAll('.editorial-publish-actions button, [data-save-title]');
     const button = form.querySelector('[data-save-title]');
     const savedWork = form.querySelector('[data-saved-work]');
     const cover = form.querySelector('[name=image]');
@@ -532,10 +627,11 @@ for (const form of document.querySelectorAll('[data-editorial-upload]')) {
     let busy = false;
 
     form.addEventListener('submit', async event => {
+        const file = !input.disabled || saved ? input.files[0] : null;
+        if (!file && !busy && form.hasAttribute('data-optional-video')) return;
         event.preventDefault();
         if (busy || button.disabled) return;
-        const file = !input.disabled || saved ? input.files[0] : null;
-        if (cover.files[0]?.size > Number(cover.dataset.maxBytes)) {
+        if (cover && cover.files[0]?.size > Number(cover.dataset.maxBytes)) {
             status.textContent = 'Envie uma capa de até 768 KiB.';
             return;
         }
@@ -546,11 +642,11 @@ for (const form of document.querySelectorAll('[data-editorial-upload]')) {
         }
         const csrf = form.querySelector('[name=_token]').value;
         const body = new globalThis.FormData(form, button);
-        if (file) body.set('video_name', file.name);
+        if (file) body.set(form.dataset.videoNameField ?? 'video_name', file.name);
         const enabled = [...actions, ...fields].filter(control => !control.disabled);
         busy = true;
         for (const control of enabled) control.disabled = true;
-        status.textContent = 'Salvando obra…';
+        status.textContent = file ? 'Preparando envio do vídeo…' : 'Salvando obra…';
         try {
             saved ??= await uploadRequest(form.action, csrf, body);
             if (file && saved.ticketUrl) await transferVideo(saved.ticketUrl, csrf, file, transfer, status);
@@ -583,6 +679,12 @@ function openFichaSection() {
     }
     if (target.closest('details')) target.scrollIntoView({ block: 'nearest' });
 }
+
+document.querySelector('.editorial-storage')?.addEventListener('click', event => {
+    const opener = event.target.closest('[data-storage-delete]');
+    if (opener) document.getElementById(opener.getAttribute('aria-controls')).showModal();
+    event.target.closest('[data-storage-cancel-delete]')?.closest('dialog').close();
+});
 
 const ficha = document.querySelector('.editorial-ficha');
 if (ficha) {

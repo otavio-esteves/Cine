@@ -5,7 +5,9 @@
         @case('pause') <path d="M9 5v14m6-14v14" stroke-width="3"/> @break
         @case('home') <path d="m3 10 9-7 9 7v10h-7v-6h-4v6H3z"/> @break
         @case('grid') <rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/> @break
+        @case('storage') <rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01m4-9h6m-6 9h6"/> @break
         @case('film') <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18m10-18v18M3 9h4m-4 6h4m10-6h4m-4 6h4"/> @break
+        @case('television') <rect x="3" y="7" width="18" height="13" rx="3"/><rect x="6" y="10" width="9" height="7" rx="1.5"/><path d="m8 3 4 4 4-4m2 9h.01m0 4h.01"/> @break
         @case('plus') <path d="M12 5v14M5 12h14"/> @break
         @case('trash') <path d="M3 6h18M9 6V3h6v3M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7m4-7v7"/> @break
         @case('check') <path d="m5 12 4 4L19 6"/> @break

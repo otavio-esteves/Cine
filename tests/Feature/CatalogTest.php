@@ -7,6 +7,103 @@ use Illuminate\Support\Str;
 
 uses(DatabaseTransactions::class);
 
+it('mostra notas do IMDb somente na ficha e nos endereços de teste habilitados', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    DB::table('titles')->where('id', AuditCatalogSeeder::FILM)->update(['imdb_id' => 'tt0000123', 'imdb_rating' => 8.7]);
+    $title = '/title/estacao-das-orquideas';
+
+    $this->get($title)->assertOk()->assertDontSee('IMDb 8,7');
+    config(['cine.imdb_ratings' => true]);
+
+    $this->get($title)->assertOk()->assertSee('IMDb 8,7/10')->assertSee('https://www.imdb.com/title/tt0000123/');
+    $this->get('/filmes')->assertOk()->assertDontSee('IMDb 8,7');
+    $this->get('/')->assertOk()->assertDontSee('IMDb 8,7');
+    $this->get('/licencas')->assertOk()->assertSee('Information courtesy of IMDb')->assertSee('Used with permission.');
+    $this->get('http://cine.example.test'.$title)->assertOk()->assertDontSee('IMDb 8,7');
+    $this->get('http://cine.example.test/licencas')->assertOk()->assertDontSee('Information courtesy of IMDb');
+    config(['cine.catalog_preview_host' => 'tunnel.example.test']);
+    $this->get('https://tunnel.example.test'.$title)->assertOk()->assertSee('Ver no IMDb')->assertDontSee('IMDb 8,7');
+});
+
+it('entrega só o próximo lote do catálogo e mantém os filtros no link seguinte', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    config(['cine.catalog_preview' => true]);
+    $category = DB::table('categories')->where('slug', 'ficcao')->value('id');
+    $image = DB::table('art_contents')->where('version_id', AuditCatalogSeeder::ART)->sole();
+    foreach (range(1, 49) as $number) {
+        $id = Str::uuid()->toString();
+        $art = Str::uuid()->toString();
+        $name = sprintf('Coleção %02d', $number);
+        DB::table('titles')->insert([
+            'id' => $id, 'legacy_id' => "tmdb-movie-{$number}", 'slug' => "colecao-{$number}",
+            'name' => $name, 'search_name' => str_replace('Coleção', 'colecao', $name), 'type' => 'film', 'year' => 2026,
+        ]);
+        DB::table('media_versions')->insert([
+            'id' => $art, 'kind' => 'art', 'provider' => 'art', 'title_id' => $id, 'state' => 'ready', 'source_ref' => 'teste',
+        ]);
+        DB::table('art_contents')->insert(['version_id' => $art, 'mime_type' => $image->mime_type, 'encoded' => $image->encoded]);
+        DB::table('titles')->where('id', $id)->update(['active_art_id' => $art]);
+        DB::table('category_title')->insert(['title_id' => $id, 'category_id' => $category]);
+    }
+
+    $path = '/explorar?category=ficcao&q=colecao&sort=name';
+    $this->get($path)->assertOk()->assertSee('49 títulos')->assertSee('Coleção 24')->assertDontSee('Coleção 25');
+    $ajax = ['X-Requested-With' => 'XMLHttpRequest'];
+    $this->get($path.'&page=2', $ajax)->assertOk()->assertSee('data-page-index="2"', false)
+        ->assertSee('Coleção 25')->assertSee('Coleção 48')->assertDontSee('Coleção 49')->assertDontSee('Coleção 24')
+        ->assertSee('page=3')->assertSee('q=colecao')->assertSee('category=ficcao')->assertSee('sort=name')
+        ->assertDontSee('<main', false);
+    $this->get($path.'&page=3', $ajax)->assertOk()->assertSee('Coleção 49')->assertSee('data-page-next=""', false);
+
+    $home = $this->get('/?sort=name')->assertOk()->assertSee('data-home-timeline', false)->assertSee('offset=12');
+    expect($home->viewData('timeline')['rows'][0]['items']->pluck('name'))->toHaveCount(12)
+        ->toContain('Coleção 12')->not->toContain('Coleção 13');
+    $cards = collect($home->viewData('timeline')['rows'])->flatMap(fn ($row) => $row['items']->pluck('id'));
+    expect($cards->unique()->count())->toBe($cards->count());
+    $this->get('/inicio/estantes?page=2&offset=12&sort=name', $ajax)->assertOk()
+        ->assertSee('id="timeline-2-film"', false)->assertSee('Coleção 13')->assertSee('Coleção 24')
+        ->assertSee('offset=24')->assertDontSee('<main', false);
+    $this->get('/inicio/estantes?page=5&offset=48&sort=name', $ajax)->assertOk()
+        ->assertSee('Coleção 49')->assertSee('page=6')->assertSee('offset=0')->assertSee('sort=name');
+    $this->get('/inicio/estantes?page=6&offset=0&sort=name', $ajax)->assertOk()
+        ->assertSee('id="timeline-6-film"', false)->assertSee('Coleção 01');
+});
+
+it('mostra metadados do TMDB nos endereços de teste sem liberar reprodução', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    DB::table('titles')->where('id', AuditCatalogSeeder::FILM)->update([
+        'legacy_id' => 'tmdb-movie-1', 'published_at' => null, 'active_video_id' => null,
+    ]);
+    DB::table('titles')->where('id', AuditCatalogSeeder::SERIES)->update(['legacy_id' => 'tmdb-tv-1']);
+    $season = DB::table('seasons')->where('title_id', AuditCatalogSeeder::SERIES)->value('id');
+    $episode = Str::uuid()->toString();
+    DB::table('episodes')->insert([
+        'id' => $episode, 'season_id' => $season, 'number' => 2, 'name' => 'Episódio sem arquivo',
+    ]);
+
+    $this->get('/title/estacao-das-orquideas')->assertNotFound();
+    config(['cine.catalog_preview' => true]);
+    $this->get('/')->assertOk()->assertSee('Catálogo de teste')->assertSee('Estação das Orquídeas');
+    $this->get('/filmes?category=ficcao')->assertOk()->assertSee('Estação das Orquídeas')->assertDontSee('Relógio de Papel');
+    $this->get('/title/estacao-das-orquideas')->assertOk()->assertDontSee('Assistir agora');
+    $this->get('/art/'.AuditCatalogSeeder::ART)->assertOk()->assertHeader('Content-Type', 'image/png');
+    $this->get('/title/relogio-de-papel')->assertOk()->assertSee('Episódio sem arquivo')
+        ->assertDontSee('Assistir Episódio sem arquivo')->assertSee('Assistir O Primeiro Ponteiro');
+    $this->get('/watch/estacao-das-orquideas')->assertNotFound();
+    $this->get('/watch/relogio-de-papel/episodes/'.$episode)->assertNotFound();
+    $this->get('http://cine.example.test/title/estacao-das-orquideas')->assertNotFound();
+    $this->get('http://cine.example.test/art/'.AuditCatalogSeeder::ART)->assertNotFound();
+
+    config(['cine.catalog_preview_host' => 'tunnel.example.test']);
+    $this->get('https://tunnel.example.test/')->assertOk()->assertSee('Catálogo de teste');
+    $this->get('https://tunnel.example.test/title/estacao-das-orquideas')->assertOk()->assertDontSee('Assistir agora');
+    $this->get('https://tunnel.example.test/art/'.AuditCatalogSeeder::ART)->assertOk()->assertHeader('Content-Type', 'image/png');
+    $this->get('https://tunnel.example.test/watch/estacao-das-orquideas')->assertNotFound();
+
+    DB::table('titles')->where('id', AuditCatalogSeeder::FILM)->update(['withdrawn_at' => now()]);
+    $this->get('/title/estacao-das-orquideas')->assertNotFound();
+});
+
 it('busca sem acentos, filtra e mantém texto editorial literal sob CSP', function () {
     $this->seed(AuditCatalogSeeder::class);
     $this->get('/search?q=estacao+das+orquideas&category=ficcao')
@@ -83,6 +180,9 @@ it('exibe os episódios iniciais da temporada selecionada e pagina só as tempor
         ->assertSee('Temporada 2')->assertSee('Próximos')->assertDontSee('Episódio da primeira temporada 5')
         ->assertDontSee('Abertura da segunda temporada')->assertDontSee('Temporada 3');
     $this->get($url.'?temporada=1&pagina=2')->assertOk()->assertSee('Episódio da primeira temporada 5')->assertDontSee('O Primeiro Ponteiro');
+    $this->get($url.'?temporada=1&pagina=2', ['X-Requested-With' => 'XMLHttpRequest'])->assertOk()
+        ->assertSee('data-page-index="2"', false)->assertSee('Episódio da primeira temporada 5')
+        ->assertDontSee('O Primeiro Ponteiro')->assertDontSee('Abertura da segunda temporada')->assertDontSee('<main', false);
     $this->get($url.'?temporada=2')->assertOk()->assertSee('Abertura da segunda temporada')->assertDontSee('O Primeiro Ponteiro');
     $this->get($url.'?temporada=3')->assertOk()->assertSee('O Primeiro Ponteiro')->assertDontSee('Temporada indisponível');
     $this->get('/watch/relogio-de-papel/episodes/'.$secondEpisode)->assertOk()
@@ -123,6 +223,8 @@ it('mantém curtas e coleções elegíveis mesmo fora dos 24 destaques', functio
     $this->seed(AuditCatalogSeeder::class);
     $title = DB::table('titles')->where('id', AuditCatalogSeeder::FILM)->first();
     $this->get('/')->assertOk()->assertSee('Curtas para assistir')->assertSee('Ficção');
+    $extra = DB::table('categories')->insertGetId(['slug' => 'acervo-audit', 'name' => 'Acervo de Teste']);
+    DB::table('category_title')->insert(['category_id' => $extra, 'title_id' => $title->id]);
     DB::table('titles')->where('id', $title->id)->update(['highlight_rank' => 99]);
     $cover = DB::table('art_contents')->where('version_id', $title->active_art_id)->first();
     for ($rank = 3; $rank <= 25; $rank++) {
@@ -144,7 +246,11 @@ it('mantém curtas e coleções elegíveis mesmo fora dos 24 destaques', functio
     }
 
     $response = $this->get('/')->assertOk();
-    expect($response->viewData('titles')->pluck('id'))->not->toContain($title->id);
+    expect($response->viewData('highlights')->pluck('id'))->not->toContain($title->id);
+    expect(collect($response->viewData('timeline')['rows'])->flatMap(fn ($row) => $row['items']->pluck('id')))->not->toContain($title->id);
     expect($response->viewData('shorts')->pluck('id')->all())->toBe([$title->id]);
-    expect($response->viewData('collections')->pluck('art_id'))->toContain($title->active_art_id);
+    $covers = $response->viewData('collections')->pluck('art_id')->filter();
+    expect($covers->unique()->count())->toBe($covers->count());
+    expect($covers->filter(fn ($cover) => $cover === $title->active_art_id))->toHaveCount(1);
+    expect($response->viewData('collections')->pluck('slug'))->toContain('acervo-audit', 'ficcao');
 });

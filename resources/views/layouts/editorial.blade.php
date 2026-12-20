@@ -17,7 +17,7 @@
         </nav>
     </header>
 
-    @if (session('status') && request()->routeIs('admin.index', 'admin.title'))
+    @if (session('status') && request()->routeIs('admin.index', 'admin.title', 'admin.storage'))
         <div class="editorial-toast" data-editorial-toast>
             <span class="editorial-toast-icon"><x-icon name="check" /></span>
             <span role="status" aria-atomic="true">{{ session('status') }}</span>
@@ -27,10 +27,13 @@
 
     <div class="editorial-layout">
         <nav class="editorial-sidebar" aria-label="Navegação editorial">
-            <a href="{{ route('admin.index') }}" @if (request()->routeIs('admin.*')) aria-current="{{ request()->routeIs('admin.index') ? 'page' : 'true' }}" @endif>
+            <a href="{{ route('admin.index') }}" @if (request()->routeIs('admin.*') && !request()->routeIs('admin.storage')) aria-current="{{ request()->routeIs('admin.index') ? 'page' : 'true' }}" @endif>
                 <x-icon name="grid" /> Obras
             </a>
             @can('editorial', 'identity')
+                <a href="{{ route('admin.storage') }}" @if (request()->routeIs('admin.storage')) aria-current="page" @endif>
+                    <x-icon name="storage" /> Armazenamento
+                </a>
                 <a href="{{ route('identity.accounts') }}" @if (request()->routeIs('identity.accounts')) aria-current="page" @endif>
                     <x-icon name="users" /> Contas
                 </a>
@@ -38,8 +41,7 @@
         </nav>
 
         <main id="principal" class="editorial-main" tabindex="-1">
-            @yield('editorial-heading')
-            @if (session('status') && ! request()->routeIs('admin.index', 'admin.title'))
+            @if (session('status') && ! request()->routeIs('admin.index', 'admin.title', 'admin.storage'))
                 <x-account-feedback :message="session('status')" />
             @endif
             @section('editorial-errors')

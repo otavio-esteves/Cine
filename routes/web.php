@@ -7,6 +7,7 @@ use App\Http\Controllers\EditorialController;
 use App\Http\Controllers\EmailCodeController;
 use App\Http\Controllers\IdentityController;
 use App\Http\Controllers\MediaController;
+use App\Http\Controllers\StorageController;
 use App\Http\Controllers\VodController;
 use App\Http\Middleware\ActiveAccount;
 use App\Http\Middleware\ConfirmedSecondFactor;
@@ -21,13 +22,15 @@ Route::middleware('throttle:catalog-search')->group(function (): void {
     Route::get('/filmes', [CatalogController::class, 'index'])->name('catalog.films');
     Route::get('/series', [CatalogController::class, 'index'])->name('catalog.series');
     Route::get('/curtas', [CatalogController::class, 'index'])->name('catalog.shorts');
+    Route::get('/inicio/estantes', [CatalogController::class, 'timeline'])->name('catalog.timeline');
     Route::get('/search', [CatalogController::class, 'index'])->name('catalog.search');
     Route::get('/search/suggestions', [CatalogController::class, 'suggestions'])->name('catalog.suggestions');
+    Route::get('/tv', [VodController::class, 'channel'])->name('catalog.tv');
 });
 Route::get('/title/{slug}', [CatalogController::class, 'show'])->name('catalog.title');
 Route::get('/art/{version}', [MediaController::class, 'art'])->whereUuid('version')->name('catalog.art');
 Route::get('/library', [CatalogController::class, 'library'])->name('catalog.library');
-Route::view('/licencas', 'catalog.licenses')->name('catalog.licenses');
+Route::get('/licencas', [CatalogController::class, 'licenses'])->name('catalog.licenses');
 Route::get('/highlights', [CatalogController::class, 'highlights'])->middleware('throttle:catalog-highlights');
 Route::get('/legacy/title/{id}', [CatalogController::class, 'legacy'])->where('id', '[a-z0-9-]{1,120}');
 Route::prefix('conta')->name('account.')->middleware(['auth', ActiveAccount::class])->group(function (): void {
@@ -72,6 +75,8 @@ Route::prefix('admin')->middleware(['auth', ActiveAccount::class])->group(functi
     });
     Route::middleware(ConfirmedSecondFactor::class)->group(function (): void {
         Route::get('/', [EditorialController::class, 'index'])->name('admin.index');
+        Route::get('/storage', StorageController::class)->name('admin.storage');
+        Route::delete('/storage/{version}', [StorageController::class, 'destroy'])->whereUuid('version')->name('admin.storage.destroy');
         Route::get('/accounts', [IdentityController::class, 'accounts'])->name('identity.accounts')->middleware('password.confirm');
         Route::post('/accounts', [IdentityController::class, 'invite'])->middleware('password.confirm');
         Route::post('/accounts/{id}', [IdentityController::class, 'update'])->whereNumber('id')->middleware('password.confirm')->name('identity.accounts.update');

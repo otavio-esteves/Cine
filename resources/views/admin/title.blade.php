@@ -2,10 +2,6 @@
 
 @section('title', $record->name ?? 'Nova obra')
 
-@section('editorial-heading')
-    <a class="editorial-back" href="{{ route('admin.index') }}"><x-icon name="arrow" /> Obras</a>
-@endsection
-
 @section('content')
     @php($published = isset($record->published_at) && !$record->withdrawn_at)
     <section class="editorial-panel editorial-ficha" id="ficha" aria-labelledby="ficha-titulo">
@@ -41,9 +37,10 @@
             </div>
         @endcan
         @isset($record)
-            @if ($videoStatuses->isNotEmpty() || $publicationOptions)
+            @php($titleVideoStatuses = $videoStatuses->whereNull('episode_id'))
+            @if ($titleVideoStatuses->isNotEmpty() || $publicationOptions)
                 <div class="editorial-ficha-footer">
-                    @foreach ($videoStatuses as $videoStatus)
+                    @foreach ($titleVideoStatuses as $videoStatus)
                         @include('admin.media-processing-status', ['version' => $videoStatus])
                     @endforeach
                     @isset($publicationOptions)

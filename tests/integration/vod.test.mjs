@@ -118,6 +118,15 @@ test('envia MP4 e MKV, reproduz HLS, carrega WebVTT e encerra entregas após ret
         await search.fill('orquideas');
         await submit.click();
         await list.getByText('1 resultado', { exact: true }).waitFor();
+        const publication = list.locator('[data-publication-picker]');
+        await publication.locator('summary').click();
+        await publication.getByRole('link', { name: 'Não publicadas', exact: true }).click();
+        await list.getByText('Nenhuma obra encontrada').waitFor();
+        assert.equal(new URL(operator.url()).searchParams.get('q'), 'orquideas');
+        assert.equal(new URL(operator.url()).searchParams.get('publicacao'), 'nao-publicadas');
+        await publication.locator('summary').click();
+        await publication.getByRole('link', { name: 'Publicadas', exact: true }).click();
+        await list.getByText('1 resultado', { exact: true }).waitFor();
         assert.equal(await list.getByRole('row').count(), 1);
         assert.ok(await operator.evaluate(() => globalThis.document.documentElement.scrollWidth <= globalThis.innerWidth));
         const titleUrl = `**/admin/titles/${title}`;
@@ -211,6 +220,7 @@ test('envia MP4 e MKV, reproduz HLS, carrega WebVTT e encerra entregas após ret
         await waitForPlayback(viewer);
 
         const csrf = await viewer.locator('meta[name="csrf-token"]').getAttribute('content');
+        await viewer.mouse.move(50, 240);
         await viewer.getByRole('button', { name: 'Legendas' }).click();
         await viewer.waitForFunction(() => globalThis.document.querySelector('video').textTracks[0]?.cues?.[0]?.text === 'Substituir legenda');
         await captionsPanel.getByRole('button', { name: 'Retirar legenda desta versão' }).click();
@@ -296,6 +306,123 @@ test('abre o vídeo com som e pede um clique se o navegador bloquear a reproduç
         assert.equal(await video.evaluate(element => element.muted), false);
         await start.waitFor({ state: 'hidden' });
     } finally {
+        await browser.close();
+    }
+});
+
+test('abre o episódio pelo card e oculta os controles até haver outra interação', { timeout: 30000 }, async () => {
+    const browser = await chromium.launch();
+    try {
+        const page = await browser.newPage({ baseURL: env.CINE_CATALOG_AUDIT_URL, hasTouch: true, reducedMotion: 'reduce',
+            viewport: { width: 1280, height: 800 } });
+        page.setDefaultTimeout(7000);
+        await page.goto('/title/relogio-de-papel');
+        const episodes = page.getByRole('region', { name: 'Episódios' });
+        const card = episodes.locator('.episode-card').first();
+        await card.getByRole('link', { name: 'Assistir O Primeiro Ponteiro' }).waitFor();
+        assert.equal((await card.textContent()).trim(), 'O Primeiro Ponteiro');
+        const titleBox = await card.getByRole('heading', { name: 'O Primeiro Ponteiro' }).boundingBox();
+        assert.ok(titleBox.y < (await card.locator('img').boundingBox()).y);
+        const columns = () => episodes.locator('.episodes').evaluate(list => globalThis.getComputedStyle(list).gridTemplateColumns.split(' ').length);
+        assert.equal(await columns(), 4);
+        await page.setViewportSize({ width: 390, height: 800 });
+        assert.equal(await columns(), 1);
+        const artwork = card.locator('.episode-art');
+        await artwork.scrollIntoViewIfNeeded();
+        const frame = await artwork.boundingBox();
+        await page.touchscreen.tap(frame.x + frame.width / 2, frame.y + frame.height / 2);
+        await page.waitForURL('**/watch/relogio-de-papel/episodes/*');
+        await waitForPlayback(page);
+
+        const controls = page.locator('[data-player-controls]');
+        const settings = page.locator('.player-settings');
+        const video = page.locator('video');
+        await page.getByLabel('Opções de reprodução').click();
+        await page.getByLabel('Velocidade').selectOption('0.75');
+        await controls.waitFor({ state: 'hidden', timeout: 7000 });
+        assert.equal(await settings.getAttribute('open'), null);
+        assert.equal(await page.locator('.player-heading').isVisible(), false);
+        assert.equal(await video.evaluate(element => element.paused), false);
+        await page.touchscreen.tap(180, 230);
+        await controls.waitFor();
+        assert.equal(await video.evaluate(element => element.paused), false);
+        await controls.waitFor({ state: 'hidden', timeout: 7000 });
+        await page.keyboard.press('Tab');
+        await controls.waitFor();
+        await page.getByRole('button', { name: 'Pausar', exact: true }).click();
+        assert.equal(await video.evaluate(element => element.paused), true);
+    } finally {
+        await browser.close();
+    }
+});
+
+test('mostra o carregamento no centro e retoma do ponto da interrupção sem pedir um clique', { timeout: 30000 }, async () => {
+    const browser = await chromium.launch();
+    let restoreNetwork;
+    let resumeAuthorization;
+    const interruption = new Promise(resolve => { restoreNetwork = resolve; });
+    const reconnection = new Promise(resolve => { resumeAuthorization = resolve; });
+    try {
+        const page = await browser.newPage({ baseURL: env.CINE_CATALOG_AUDIT_URL, viewport: { width: 390, height: 800 } });
+        let authorizations = 0;
+        await page.route('**/authorize', async route => {
+            authorizations++;
+            if (authorizations === 2) {
+                restoreNetwork();
+                await reconnection;
+            }
+            await route.continue();
+        });
+        await page.route(/\/vod\/play\/.*\/(?:small|large)-000[2-7]\.ts$/, async route => {
+            if (authorizations === 1) {
+                await interruption;
+                await route.abort().catch(() => {});
+            } else {
+                await route.continue();
+            }
+        });
+
+        await page.goto('/watch/relogio-de-papel/episodes/10000000-0000-4000-8000-000000000003');
+        await waitForPlayback(page);
+        const loading = page.locator('[data-player-loading]');
+        await loading.getByText('Carregando vídeo…', { exact: true }).waitFor();
+        assert.equal(authorizations, 1);
+        const video = page.locator('video');
+        const frame = page.locator('[data-player-frame]');
+        await frame.waitFor();
+        const frozen = await frame.evaluate(canvas => canvas.toDataURL());
+        assert.ok(frozen.length > 100);
+        assert.equal(await video.getAttribute('poster'), null);
+        const stalledAt = await video.evaluate(element => element.currentTime);
+        assert.ok(stalledAt >= 1.5);
+        const [loaderBox, playerBox] = await Promise.all([loading.boundingBox(), video.boundingBox()]);
+        assert.ok(Math.abs(loaderBox.x + loaderBox.width / 2 - playerBox.x - playerBox.width / 2) < 2);
+        assert.ok(Math.abs(loaderBox.y + loaderBox.height / 2 - playerBox.y - playerBox.height / 2) < 2);
+
+        await loading.getByText('Reconectando…', { exact: true }).waitFor();
+        await frame.waitFor();
+        assert.equal(await frame.evaluate(canvas => canvas.toDataURL()), frozen);
+        const nextFrame = video.evaluate(element => new Promise(resolve => {
+            element.addEventListener('playing', () => resolve(element.currentTime), { once: true });
+        }));
+        resumeAuthorization();
+        const resumedAt = await nextFrame;
+        assert.ok(resumedAt >= stalledAt - 0.25);
+        await page.waitForFunction(position => {
+            const media = globalThis.document.querySelector('video');
+            return !media.paused && media.currentTime > position + 0.25;
+        }, stalledAt, { timeout: 15000 });
+        assert.equal(authorizations, 2);
+        await loading.waitFor({ state: 'hidden' });
+        await frame.waitFor({ state: 'hidden' });
+        await page.mouse.move(50, 240);
+        await page.getByRole('button', { name: 'Pausar', exact: true }).click();
+        await video.evaluate(element => element.dispatchEvent(new globalThis.Event('waiting')));
+        assert.equal(await loading.isVisible(), false);
+        assert.equal(await video.evaluate(element => element.paused), true);
+    } finally {
+        restoreNetwork();
+        resumeAuthorization();
         await browser.close();
     }
 });

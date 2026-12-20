@@ -11,10 +11,10 @@
                 <div class="title-copy">
                     <p class="eyebrow"><x-icon name="film" /> {{ $title->type === 'series' ? 'Série' : 'Filme' }}</p>
                     <h1 id="page-heading" tabindex="-1">{{ $title->name }}</h1>
-                    @include('catalog.metadata', ['item' => $title, 'genres' => $categories])
+                    @include('catalog.metadata', ['item' => $title, 'genres' => $categories, 'showImdb' => true])
                     @if ($title->synopsis !== '') <p class="summary">{{ $title->synopsis }}</p> @endif
                     <div class="actions">
-                        @if ($title->type === 'film' && Route::has('watch.title'))
+                        @if ($canWatchFilm && Route::has('watch.title'))
                             <a class="btn primary" href="{{ route('watch.title', $title->slug) }}"><x-icon name="play" /> Assistir agora</a>
                         @endif
                         @include('catalog.favorite')
@@ -48,24 +48,13 @@
                             <span class="episode-season-label">Temporada {{ $season->number }}</span>
                         @endif
                     </div>
-                    <ol class="episodes" start="{{ $episodes->firstItem() }}">
-                        @foreach ($episodes as $episode)
-                            <li>
-                                @if (Route::has('watch.episode'))
-                                    <a class="icon episode-play" href="{{ route('watch.episode', ['slug' => $title->slug, 'episode' => $episode->id, 'pagina' => $episodes->currentPage() > 1 ? $episodes->currentPage() : null]) }}" aria-label="Assistir {{ $episode->name }}"><x-icon name="play" /></a>
-                                @endif
-                                <div>
-                                    <h3>{{ $season->number }}.{{ $episode->number }} · {{ $episode->name }}</h3>
-                                    @if ($episode->synopsis !== '') <p>{{ $episode->synopsis }}</p> @endif
-                                </div>
-                            </li>
-                        @endforeach
-                    </ol>
+                    @include('catalog.episode-items')
                     @if ($episodes->hasPages())
-                        <nav class="episodes-pages actions" aria-label="Paginação dos episódios">
+                        <p class="catalog-page-status" role="status" data-page-status hidden></p>
+                        <nav class="episodes-pages actions" aria-label="Paginação dos episódios" data-page-fallback>
                             @if ($episodes->previousPageUrl()) <a class="btn" href="{{ $episodes->previousPageUrl() }}"><x-icon name="left" /> Anteriores</a> @endif
                             <span>{{ $episodes->firstItem() }}–{{ $episodes->lastItem() }} de {{ $episodes->total() }} episódios</span>
-                            @if ($episodes->nextPageUrl()) <a class="btn" href="{{ $episodes->nextPageUrl() }}">Próximos <x-icon name="right" /></a> @endif
+                            @if ($episodes->nextPageUrl()) <a class="btn" href="{{ $episodes->nextPageUrl() }}" data-next-page>Próximos <x-icon name="right" /></a> @endif
                         </nav>
                     @endif
                 </section>

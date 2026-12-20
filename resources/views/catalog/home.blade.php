@@ -12,15 +12,16 @@
                         <img src="{{ route('catalog.art', $title->active_art_id) }}" alt="" @if ($index === 0) fetchpriority="high" @else loading="lazy" @endif>
                     </div>
                     <div class="hero-copy">
+                        @php($canWatch = $playableFilms->has($title->id) && Route::has('watch.title'))
                         <p class="eyebrow"><x-icon name="film" /> {{ $title->type === 'series' ? 'Série em destaque' : 'Filme em destaque' }}</p>
                         <h2 class="hero-heading">{{ $title->name }}</h2>
                         @include('catalog.metadata', ['item' => $title])
                         @if ($title->synopsis !== '') <p class="summary">{{ $title->synopsis }}</p> @endif
                         <div class="actions">
-                            @if ($title->type === 'film' && Route::has('watch.title'))
+                            @if ($canWatch)
                                 <a class="btn primary" href="{{ route('watch.title', $title->slug) }}"><x-icon name="play" /> Assistir agora</a>
                             @endif
-                            <a class="btn {{ $title->type !== 'film' || !Route::has('watch.title') ? 'primary' : '' }}" href="{{ route('catalog.title', $title->slug) }}" data-title-link="{{ $title->id }}"><x-icon name="info" /> Detalhes</a>
+                            <a class="btn {{ $canWatch ? '' : 'primary' }}" href="{{ route('catalog.title', $title->slug) }}" data-title-link="{{ $title->id }}"><x-icon name="info" /> Detalhes</a>
                             @include('catalog.favorite', ['compact' => true])
                         </div>
                     </div>
@@ -45,31 +46,12 @@
     @endif
 
     <div class="catalog home">
-        @if ($titles->isEmpty())
+        @if ($timeline['rows'] === [])
             <p class="empty">Nenhum título disponível no momento.</p>
         @else
-            <div class="front-shelves">
-                @include('catalog.shelf', ['id' => 'results-title', 'label' => 'Destaques do catálogo', 'items' => $titles, 'destination' => route('catalog.browse')])
-                @if ($shorts->isNotEmpty())
-                    @include('catalog.shelf', ['id' => 'shorts-heading', 'label' => Route::has('watch.title') ? 'Curtas para assistir' : 'Curtas-metragens', 'items' => $shorts, 'destination' => route('catalog.shorts')])
-                @endif
-            </div>
-            @if ($collections->isNotEmpty())
-                <section class="collection-strip" aria-labelledby="collections-heading">
-                    <div class="shelf-head"><h2 id="collections-heading">Explorar por gênero</h2></div>
-                    <div class="collection-grid">
-                        @foreach ($collections as $collection)
-                            @if ($collection->art_id)
-                                <a class="collection" href="{{ route('catalog.browse', ['category' => $collection->slug]) }}">
-                                    <img src="{{ route('catalog.art', $collection->art_id) }}" alt="" loading="lazy">
-                                    <span class="collection-icon"><x-genre-icon :slug="$collection->slug" :label="$collection->name" /></span><strong>{{ $collection->name }}</strong><x-icon name="right" />
-                                </a>
-                            @endif
-                        @endforeach
-                    </div>
-                </section>
-            @endif
-            <div class="catalog-end"><a class="btn" href="{{ route('catalog.browse') }}">Explorar catálogo <x-icon name="right" /></a></div>
+            @include('catalog.timeline-items')
+            <p class="catalog-page-status" role="status" data-page-status hidden></p>
+            <div class="catalog-end" data-page-fallback><a class="btn" href="{{ route('catalog.browse') }}">Explorar catálogo <x-icon name="right" /></a></div>
         @endif
     </div>
 @endsection

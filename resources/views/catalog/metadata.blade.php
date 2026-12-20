@@ -9,4 +9,7 @@
         <i aria-hidden="true"></i><span>{{ $item->duration_seconds < 60 ? $item->duration_seconds.' s' : intdiv($item->duration_seconds, 60).' min' }}</span>
     @endif
     @if ($item->classification ?? null) <span class="rating">{{ $item->classification }}</span> @endif
+    @if ($showImdb ?? false)
+        @include('catalog.imdb-rating')
+    @endif
 </div>

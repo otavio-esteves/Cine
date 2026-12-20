@@ -4,6 +4,7 @@ namespace App\Vod;
 
 use Illuminate\Http\Client\HttpClientException;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -86,6 +87,57 @@ final class VodGateway
         }
 
         throw new RuntimeException('Estado do provedor de vídeo inválido.');
+    }
+
+    /** @return array<string, mixed>|null */
+    public function storageInventory(): ?array
+    {
+        if (! $this->enabled() || $this->provider() !== 'local') {
+            return null;
+        }
+
+        try {
+            $data = Http::withToken((string) config('cine.vod_key'))->withoutRedirecting()
+                ->connectTimeout(2)->timeout(8)->get('http://vod:8099/internal/storage')->throw()->json();
+        } catch (HttpClientException) {
+            return null;
+        }
+        if (! is_array($data)) {
+            return null;
+        }
+
+        $rules = [
+            'sampled_at' => 'required|integer|min:1',
+            'volume.total' => 'required|integer|min:1',
+            'allocated' => 'required|integer|min:0',
+            'entries' => 'present|array|list',
+            'entries.*.id' => 'required|uuid|distinct',
+            'entries.*.state' => 'required|in:waiting,processing,processed,failed,unknown',
+            'entries.*.format' => 'present|nullable|in:mkv,mp4',
+        ];
+        foreach (['volume.used', 'volume.free', 'entries.*.files'] as $field) {
+            $rules[$field] = 'required|integer|min:0';
+        }
+        foreach (['original', 'playback', 'light', 'audio', 'temporary', 'other'] as $group) {
+            $rules['entries.*.bytes.'.$group] = 'required|integer|min:0';
+        }
+        $validator = Validator::make($data, $rules);
+
+        return $validator->passes() ? $validator->validated() : null;
+    }
+
+    public function deleteStoredVideo(string $version): int
+    {
+        if (! $this->enabled() || $this->provider() !== 'local' || ! Str::isUuid($version)) {
+            return 503;
+        }
+
+        try {
+            return Http::withToken((string) config('cine.vod_key'))->withoutRedirecting()
+                ->connectTimeout(2)->timeout(15)->delete("http://vod:8099/internal/storage/$version")->status();
+        } catch (HttpClientException) {
+            return 503;
+        }
     }
 
     private function gatewayOrigin(): ?string

@@ -2,6 +2,9 @@
 
 return [
     'audit_catalog' => env('CINE_AUDIT_CATALOG', false),
+    'catalog_preview' => env('CINE_CATALOG_PREVIEW', false),
+    'catalog_preview_host' => env('CINE_CATALOG_PREVIEW_HOST'),
+    'imdb_ratings' => env('CINE_IMDB_RATINGS', false),
     'audit_password' => env('CINE_AUDIT_PASSWORD'),
     'restore_mode' => env('CINE_RESTORE_MODE', false),
     'email_code_enabled' => env('CINE_EMAIL_CODE_ENABLED', false),

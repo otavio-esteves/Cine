@@ -1,6 +1,6 @@
 const storage = () => globalThis.localStorage;
 const validId = id => typeof id === 'string' && /^[a-z0-9-]{1,120}$/.test(id);
-export const playbackDefaults = { captions: false, resumePlayback: true, rotateHighlights: true };
+export const playbackDefaults = { captions: false, resumePlayback: true, rotateHighlights: true, tvMuted: false };
 
 export function readLocal(key, fallback) {
     try {
@@ -38,9 +38,9 @@ function validProgress(data) {
 
 export function initLibrary(document) {
     const selected = (button, list) => list.includes(button.dataset.favorite) || list.includes(button.dataset.legacyId);
-    const updateFavorites = () => {
+    const updateFavorites = (scope = document) => {
         const list = favorites();
-        for (const button of document.querySelectorAll('[data-favorite]')) {
+        for (const button of scope.querySelectorAll('[data-favorite]')) {
             const saved = selected(button, list);
             const label = saved ? 'Remover da minha lista' : 'Adicionar à minha lista';
             button.setAttribute('aria-pressed', String(saved));
@@ -66,7 +66,7 @@ export function initLibrary(document) {
     });
     updateFavorites();
 
-    if (!library) return;
+    if (!library) return updateFavorites;
     const available = new Map();
     for (const row of library.querySelector('template').content.children) {
         available.set(row.dataset.id, row);
@@ -140,4 +140,5 @@ export function initLibrary(document) {
         }
     });
     render();
+    return updateFavorites;
 }

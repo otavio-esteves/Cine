@@ -28,7 +28,11 @@ services:
     ports:
       - "127.0.0.1:${CINE_PORT:-8090}:8080"
   app:
-    environment: *local-application
+    environment:
+      <<: *local-application
+      CINE_CATALOG_PREVIEW: ${CINE_CATALOG_PREVIEW:-false}
+      CINE_CATALOG_PREVIEW_HOST: ${CINE_CATALOG_PREVIEW_HOST:-}
+      CINE_IMDB_RATINGS: ${CINE_IMDB_RATINGS:-false}
     image: "${COMPOSE_PROJECT_NAME:-cine}-app:local"
     build: *app-build
     depends_on: *local-dependencies

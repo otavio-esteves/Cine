@@ -17,9 +17,10 @@
         @include('catalog.brand')
         <nav class="nav" aria-label="Catálogo">
             @foreach (['home' => 'Início', 'films' => 'Filmes', 'series' => 'Séries', 'shorts' => 'Curtas', 'browse' => 'Explorar'] as $key => $label)
-                <a @class(['nav-desktop' => in_array($key, ['home', 'browse'], true)]) href="{{ route('catalog.'.$key) }}"
+                <a href="{{ route('catalog.'.$key) }}"
                     @if (request()->routeIs('catalog.'.$key)) aria-current="page" @endif>{{ $label }}</a>
             @endforeach
+            <a class="nav-tv" href="{{ route('catalog.tv') }}" @if (request()->routeIs('catalog.tv')) aria-current="page" @endif><x-icon name="television" /> Cinne TV</a>
         </nav>
         <div class="header-tools">
             <a class="header-action header-search" href="{{ route('catalog.search') }}" data-open-search aria-label="Buscar" aria-haspopup="dialog">

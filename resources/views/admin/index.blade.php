@@ -11,9 +11,26 @@
                 <span class="editorial-count" aria-hidden="true">{{ $titles->total() }}</span>
                 <span class="sr-only" role="status" aria-live="polite" data-work-summary>{{ $summary }}</span>
             </div>
-            <form class="editorial-search" role="search" action="{{ route('admin.index') }}" method="get">
+            @php($publicationOptions = ['' => 'Todas as obras', 'publicadas' => 'Publicadas', 'nao-publicadas' => 'Não publicadas'])
+            <details class="filter-menu editorial-publication-filter" data-publication-picker>
+                <summary aria-controls="editorial-publication-options">
+                    <span class="filter-trigger-icon"><x-icon name="film" /></span>
+                    <span>Publicação<strong data-publication-label>{{ $publicationOptions[$publicationFilter] }}</strong></span>
+                    <x-icon name="down" />
+                </summary>
+                <div class="filter-options" id="editorial-publication-options"><div class="filter-options-list">
+                    @foreach ($publicationOptions as $value => $label)
+                        <a href="{{ route('admin.index', array_filter(['q' => $term, 'publicacao' => $value], fn ($filter) => $filter !== '')) }}"
+                            data-publication-option="{{ $value }}" @if ($publicationFilter === $value) aria-current="true" @endif>
+                            <span>{{ $label }}</span><x-icon name="check" />
+                        </a>
+                    @endforeach
+                </div></div>
+            </details>
+            <form id="editorial-work-search" class="editorial-search" role="search" action="{{ route('admin.index') }}" method="get">
                 <input type="search" name="q" value="{{ $term }}" placeholder="Pesquisar" maxlength="255"
                     aria-label="Pesquisar obras" aria-controls="work-results" autocomplete="off">
+                <input type="hidden" name="publicacao" value="{{ $publicationFilter }}">
                 <button type="submit" aria-label="Buscar" title="Buscar"><x-icon name="search" /></button>
             </form>
             @can('editorial', 'editor')

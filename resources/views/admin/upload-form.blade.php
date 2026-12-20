@@ -7,7 +7,6 @@
     $videoAllowed = $vod->enabled() && (!$series || $episodes->isNotEmpty());
     $embedAllowed = \App\Vod\EmbeddedVideo::hosts() !== [] && (!$series || $episodes->isNotEmpty());
     $maxBytes = $vod->uploadLimit();
-    $videoLimit = $maxBytes >= 1073741824 ? number_format($maxBytes / 1073741824, 1, ',', '.').' GiB' : number_format($maxBytes / 1048576, 1, ',', '.').' MiB';
 @endphp
 <form data-editorial-upload data-max-bytes="{{ $maxBytes }}" action="{{ $action }}" method="post" enctype="multipart/form-data" class="editorial-form editorial-file-form">
     @csrf
@@ -32,15 +31,13 @@
         <label>Anexar capa <input type="file" name="image" accept="image/png,image/jpeg,image/webp" data-max-bytes="{{ \App\Editorial\MediaRegistration::COVER_MAX_KIB * 1024 }}">
             <small>PNG, JPEG ou WebP, até 768 KiB.</small>
         </label>
-        <label @unless (isset($record)) data-film-only @endunless>Anexar vídeo <input type="file" data-video-file accept="video/mp4,video/x-matroska,video/matroska,.mp4,.mkv" @disabled(!$videoAllowed)>
-            @if ($videoAllowed)
-                <small>MP4 ou MKV, até {{ $videoLimit }}.</small>
-            @elseif ($vod->enabled())
+        <x-editorial-video-field :max-bytes="$maxBytes" :disabled="!$videoAllowed" :data-film-only="!isset($record)">
+            @if ($vod->enabled())
                 <small><a href="#temporadas">Adicione um episódio</a> para anexar o vídeo.</small>
             @else
                 <small>Envio de vídeo indisponível.</small>
             @endif
-        </label>
+        </x-editorial-video-field>
         @if ($embedAllowed)
             <label class="editorial-field-full" @unless (isset($record)) data-film-only @endunless>Link do player externo <input type="url" name="embed_url" maxlength="2048" value="{{ old('embed_url') }}">
                 <small>Use o endereço HTTPS do player, o valor de <code>src</code> no iframe.</small>
@@ -63,6 +60,5 @@
             <span>{{ $saveLabel }}</span>
         </button>
     </div>
-    <a data-saved-work hidden>Ver obra salva</a>
-    <p role="status"></p>
+    @include('admin.upload-feedback')
 </form>

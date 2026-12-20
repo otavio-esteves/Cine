@@ -81,3 +81,21 @@ O PHP-FPM inicia cinco processos e admite oito por padrão. Em homologação, aj
 ## Importação de fichas legadas
 
 Prepare um JSON com uma lista de objetos contendo `legacy_id`, `slug`, `name`, `type` (`film` ou `series`), `year` e, opcionalmente, `synopsis`. Monte o arquivo somente no contêiner usado pela importação. `php artisan cine:import-catalog /caminho/fichas.json` simula a importação. Após conferir os conflitos mostrados, `--apply` cria os rascunhos por ID legado. Complete a ficha, envie os arquivos e publique pelo painel editorial.
+
+## Importação do TMDB
+
+Guarde o **API Read Access Token** do TMDB em `.local/tmdb-token` com permissões `600`. Passe o arquivo pela entrada padrão do contêiner para evitar colocar a credencial nos argumentos ou no ambiente do serviço.
+
+~~~bash
+docker compose run --rm --no-deps -T app php artisan cine:import-tmdb --films=100 --series=100 --apply < .local/tmdb-token
+~~~
+
+O comando usa a ordem de popularidade do TMDB, busca as fichas em `pt-BR` e anexa a capa. As temporadas regulares ficam prontas para receber os vídeos de cada episódio. As obras e os episódios ficam em rascunho até o envio e a publicação pelo painel. Omitir `--apply` simula a seleção. Repetir a execução após uma interrupção preserva as fichas já cadastradas.
+
+Use `--curated` para trazer a quantidade indicada de obras novas com nota mínima de 7,5 no TMDB, em ordem de popularidade. A seleção exige pelo menos 1.500 votos por filme e 750 por série.
+
+Os créditos aparecem em **Fontes e licenças**. O uso comercial depende do licenciamento do TMDB. Os termos do serviço limitam a seis meses o armazenamento em cache dos dados obtidos pela API. Consulte os [termos de uso da API](https://www.themoviedb.org/api-terms-of-use).
+
+Para testar a navegação com as fichas do TMDB, defina `CINE_CATALOG_PREVIEW=true` no ambiente local e recrie o contêiner da aplicação. A prévia mostra no localhost as obras com uma capa selecionada e as temporadas disponíveis. Os botões de reprodução continuam vinculados aos vídeos publicados.
+
+Se estiver usando um Quick Tunnel para compartilhar a prévia, defina `CINE_CATALOG_PREVIEW_HOST` com o hostname do túnel, sem protocolo ou caminho. A configuração vale só para a instância local.

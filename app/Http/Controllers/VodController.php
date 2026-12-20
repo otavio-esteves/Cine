@@ -6,6 +6,7 @@ use App\Catalog\Catalog;
 use App\Editorial\Audit;
 use App\Editorial\Publication;
 use App\Vod\CaptionTrack;
+use App\Vod\CinneTv;
 use App\Vod\EmbeddedVideo;
 use App\Vod\Playback;
 use App\Vod\Reconcile;
@@ -21,6 +22,33 @@ use Symfony\Component\HttpFoundation\Response;
 
 final class VodController
 {
+    public function channel(Request $request, Catalog $catalog, VodGateway $vod, CinneTv $tv): Response
+    {
+        $channel = $tv->current($catalog, $vod);
+        if ($request->expectsJson()) {
+            if ($channel === null) {
+                return response()->json(null, 404)->header('Cache-Control', 'private, no-store');
+            }
+            $title = $channel['title'];
+
+            return response()->json([
+                'name' => $title->name,
+                'poster' => route('catalog.art', $title->active_art_id),
+                'authorize' => route('playback.authorize', $title->active_video_id),
+                'position' => $channel['position'],
+                'remaining' => $channel['remaining'],
+                'upNext' => $channel['upNext'],
+            ])->header('Cache-Control', 'private, no-store');
+        }
+        if ($channel === null) {
+            return response()->view('catalog.channel-offline')->header('Cache-Control', 'private, no-store');
+        }
+        $title = $channel['title'];
+
+        return response()->view('catalog.watch', ['title' => $title, 'viewing' => $title, 'channel' => $channel])
+            ->header('Cache-Control', 'private, no-store');
+    }
+
     public function watch(Request $request, string $slug, Catalog $catalog, VodGateway $vod, Playback $playback, ?string $episode = null): View
     {
         $title = $catalog->title($slug);
@@ -100,18 +128,23 @@ final class VodController
     public function cancelUpload(Request $request, string $title, string $version, Publication $publication): RedirectResponse
     {
         Gate::authorize('editorial', 'editor');
-        DB::transaction(function () use ($request, $title, $version, $publication): void {
+        $episode = DB::transaction(function () use ($request, $title, $version, $publication): ?string {
             $publication->lockTitle($title);
-            $publication->version($title, $version);
+            $media = $publication->version($title, $version);
             $cancelled = DB::table('media_versions')->where('id', $version)->where('kind', 'video')
                 ->whereIn('state', ['pending', 'uploading'])->update(['state' => 'expired', 'updated_at' => now()]);
             abort_unless($cancelled === 1, 409);
             DB::table('ingestions')->where('version_id', $version)->where('state', 'pending')->update(['state' => 'expired']);
             DB::table('pending_publications')->where('video_id', $version)->delete();
             Audit::record((int) $request->user()?->getAuthIdentifier(), 'vod.cancelled', $version);
+
+            return $media->episode_id;
         });
 
-        return to_route('admin.title', $title)->with('status', 'Envio cancelado. Você pode anexar o arquivo novamente.');
+        $destination = route('admin.title', $title);
+
+        return redirect()->to($episode === null ? $destination : $destination.'#episodio-'.$episode)
+            ->with('status', 'Envio cancelado. Você pode anexar o arquivo novamente.');
     }
 
     public function progress(string $title, string $version, Publication $publication, VodGateway $vod): JsonResponse

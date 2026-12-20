@@ -35,6 +35,101 @@ function editorialUser(array $roles, bool $confirmed = true): User
     return $user->refresh();
 }
 
+it('pagina os controles de séries longas e mantém os episódios disponíveis para envio', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $titleId = AuditCatalogSeeder::SERIES;
+    $seasonId = DB::table('seasons')->where('title_id', $titleId)->value('id');
+    $extraEpisodes = array_map(static fn (int $number): array => [
+        'id' => Str::uuid()->toString(), 'season_id' => $seasonId, 'number' => $number, 'name' => "Episódio {$number}",
+    ], range(10, 70));
+    DB::table('episodes')->insert($extraEpisodes);
+    $lastEpisode = end($extraEpisodes)['id'];
+    $anchor = 'id="episodio-'.$lastEpisode.'"';
+
+    $editor = editorialUser(['editor', 'publisher']);
+    $this->actingAs($editor)->withSession(['identity.version' => 1, 'identity.mfa' => [$editor->id, 1]]);
+    $this->get(route('admin.title', $titleId))->assertOk()->assertSee('1–60 de')
+        ->assertSee('value="'.$lastEpisode.'"', false)->assertDontSee($anchor, false);
+    $this->get(route('admin.title', ['title' => $titleId, 'pagina-episodios' => 2]))
+        ->assertOk()->assertSee($anchor, false);
+    $this->get(route('admin.title', ['title' => $titleId, 'episode' => $lastEpisode]))
+        ->assertOk()->assertSee($anchor, false);
+});
+
+it('restringe a consulta de armazenamento e distingue vídeos vinculados de arquivos sem vínculo', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $url = route('admin.storage');
+    $bytes = ['original' => 4096, 'playback' => 2048, 'light' => 512, 'audio' => 1024, 'temporary' => 0, 'other' => 32];
+    $orphan = (string) Str::uuid();
+    $data = [
+        'sampled_at' => now()->timestamp, 'volume' => ['total' => 10737418240, 'used' => 1073741824, 'free' => 9663676416],
+        'allocated' => 8192, 'entries' => [
+            ['id' => AuditCatalogSeeder::VIDEO, 'state' => 'processed', 'format' => 'mkv', 'files' => 5, 'bytes' => $bytes],
+            ['id' => $orphan, 'state' => 'processed', 'format' => 'mp4', 'files' => 5, 'bytes' => $bytes],
+        ],
+    ];
+    Http::fake(['http://vod:8099/internal/storage' => Http::sequence()->push($data)->push($data)->push($data)->pushStatus(503)]);
+
+    $this->get($url)->assertRedirect(route('login'));
+    $editor = editorialUser(['editor']);
+    $this->actingAs($editor)->withSession(['identity.version' => 1, 'identity.mfa' => [$editor->id, 1]]);
+    $this->get($url)->assertForbidden();
+    $this->get(route('admin.index'))->assertDontSee('Armazenamento');
+    Http::assertNothingSent();
+
+    $identity = editorialUser(['identity']);
+    $this->actingAs($identity)->withSession(['identity.version' => 1, 'identity.mfa' => [$identity->id, 1]]);
+    $this->get($url)->assertOk()->assertSee('Volume de vídeo')->assertSee('9,0 GiB livres')
+        ->assertSee('Estação das Orquídeas')->assertSee('Arquivo sem vínculo')->assertSee('Faixas de áudio')
+        ->assertDontSee('/srv/media');
+    $this->get(route('admin.storage', ['q' => 'estacao']))->assertOk()
+        ->assertSee('Estação das Orquídeas')->assertDontSee('Arquivo sem vínculo');
+    $this->get(route('admin.storage', ['sem_vinculo' => '1']))->assertOk()
+        ->assertSee($orphan)->assertDontSee('Estação das Orquídeas');
+    $this->get($url)->assertOk()->assertSee('O inventário do provedor de vídeo está indisponível.')->assertSee('Banco do Cine');
+});
+
+it('deleta arquivos sem vínculo e versões fora de uso após confirmação', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $active = AuditCatalogSeeder::VIDEO;
+    $inactive = (string) Str::uuid();
+    $orphan = (string) Str::uuid();
+    DB::table('media_versions')->insert([
+        'id' => $inactive, 'title_id' => AuditCatalogSeeder::FILM, 'kind' => 'video',
+        'provider' => 'local', 'source_ref' => 'original-anterior.mkv', 'state' => 'ready',
+    ]);
+    Http::fake(['http://vod:8099/internal/storage/*' => Http::response('', 204)]);
+    $editor = editorialUser(['editor']);
+    $this->actingAs($editor)->withSession(['identity.version' => 1, 'identity.mfa' => [$editor->id, 1]]);
+    $this->delete(route('admin.storage.destroy', $orphan), ['confirm' => 1])->assertForbidden();
+
+    $identity = editorialUser(['identity']);
+    $this->actingAs($identity)->withSession(['identity.version' => 1, 'identity.mfa' => [$identity->id, 1]]);
+    $this->delete(route('admin.storage.destroy', $orphan))->assertSessionHasErrors('confirm');
+    $this->delete(route('admin.storage.destroy', $active), ['confirm' => 1])->assertSessionHasErrors('storage');
+    DB::table('pending_publications')->insert([
+        'title_id' => AuditCatalogSeeder::FILM, 'video_id' => $inactive, 'art_id' => AuditCatalogSeeder::ART,
+        'actor_id' => $identity->id, 'actor_version' => 1, 'title_revision' => 1,
+    ]);
+    $this->delete(route('admin.storage.destroy', $inactive), ['confirm' => 1])
+        ->assertSessionHasErrors(['storage' => 'Há uma publicação agendada para este vídeo.']);
+    DB::table('pending_publications')->where('video_id', $inactive)->delete();
+    DB::table('media_versions')->where('id', $inactive)->update(['state' => 'uploading']);
+    $this->delete(route('admin.storage.destroy', $inactive), ['confirm' => 1])
+        ->assertSessionHasErrors(['storage' => 'O vídeo está em envio ou processamento.']);
+    DB::table('media_versions')->where('id', $inactive)->update(['state' => 'ready']);
+    Http::assertNothingSent();
+
+    $this->delete(route('admin.storage.destroy', $orphan), ['confirm' => 1, 'sem_vinculo' => '1'])
+        ->assertRedirect(route('admin.storage', ['sem_vinculo' => '1']))->assertSessionHas('status', 'Arquivos do vídeo deletados.');
+    $this->delete(route('admin.storage.destroy', $inactive), ['confirm' => 1])->assertRedirect(route('admin.storage'));
+    Http::assertSentCount(2);
+    Http::assertSent(fn ($request) => $request->method() === 'DELETE' && str_ends_with($request->url(), '/'.$inactive));
+    $this->assertDatabaseHas('titles', ['id' => AuditCatalogSeeder::FILM, 'active_video_id' => $active]);
+    $this->assertDatabaseHas('media_versions', ['id' => $inactive, 'state' => 'withdrawn']);
+    $this->assertDatabaseHas('audit_events', ['action' => 'vod.files_deleted', 'resource' => $orphan]);
+});
+
 it('publica um player externo permitido e isola a incorporação da reprodução HLS', function () {
     $this->seed(AuditCatalogSeeder::class);
     config(['cine.embed_hosts' => ['player.example.invalid', 'secondary.example.invalid']]);
@@ -597,8 +692,39 @@ it('publica uma ficha simples quando os dois arquivos estão prontos', function 
     $series = AuditCatalogSeeder::SERIES;
     $episode = AuditCatalogSeeder::EPISODE;
     $this->post("/admin/titles/$series/episodes/$episode", ['revision' => 1, 'video' => AuditCatalogSeeder::EPISODE_VIDEO])
-        ->assertRedirect(route('admin.title', $series).'#temporadas');
+        ->assertRedirect(route('admin.title', $series).'#episodio-'.$episode);
     $this->post("/admin/titles/$series/publish", ['revision' => 1])->assertRedirect(route('admin.title', $series).'#publicacao');
+});
+
+it('publica o vídeo pronto mais recente do episódio sem pedir para escolher uma versão', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $publisher = editorialUser(['publisher']);
+    $this->actingAs($publisher)->withSession(['identity.version' => 1, 'identity.mfa' => [$publisher->id, 1]]);
+    $series = AuditCatalogSeeder::SERIES;
+    $episode = AuditCatalogSeeder::EPISODE;
+    $titleUrl = route('admin.title', $series);
+    $episodeUrl = "/admin/titles/$series/episodes/$episode";
+    $ready = (string) Str::uuid();
+    $uploading = (string) Str::uuid();
+    $media = ['episode_id' => $episode, 'kind' => 'video', 'provider' => 'audit'];
+    DB::table('media_versions')->insert([
+        $media + ['id' => $ready, 'state' => 'ready', 'source_ref' => 'pronto.mp4', 'created_at' => now()->subMinute()],
+        $media + ['id' => $uploading, 'state' => 'uploading', 'source_ref' => 'processando.mkv', 'created_at' => now()],
+    ]);
+
+    $this->get($titleUrl)->assertOk()
+        ->assertDontSee('Versão de vídeo')->assertDontSee('Aplicar decisão')
+        ->assertSee('Publicar novo vídeo')->assertSee('name="video" value="'.$ready.'"', false)
+        ->assertDontSee('name="video" value="'.$uploading.'"', false);
+    $this->post($episodeUrl, ['revision' => 1, 'video' => $ready])
+        ->assertRedirect($titleUrl.'#episodio-'.$episode)->assertSessionHas('status', 'Episódio publicado.');
+    $this->assertDatabaseHas('episodes', ['id' => $episode, 'active_video_id' => $ready, 'withdrawn_at' => null]);
+    $this->get($titleUrl)->assertOk()->assertSee('Retirar episódio')->assertDontSee('Publicar novo vídeo');
+
+    $this->post($episodeUrl, ['revision' => 2, 'video' => ''])
+        ->assertRedirect($titleUrl.'#episodio-'.$episode)->assertSessionHas('status', 'Episódio retirado.');
+    $this->get($titleUrl)->assertOk()->assertSee('Publicar episódio')->assertSee('name="video" value="'.$ready.'"', false)
+        ->assertDontSee('Retirar episódio');
 });
 
 it('bloqueia vídeo pendente, detecta revisão desatualizada e retira o título', function () {
@@ -711,6 +837,40 @@ it('publica dois episódios da mesma série independentemente da ordem de conclu
     }
     $this->assertDatabaseCount('pending_publications', 0);
 })->with([true, false]);
+
+it('permite enviar um arquivo ao criar um episódio ou em um episódio existente sem publicar o vídeo', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $editor = editorialUser(['editor']);
+    $this->actingAs($editor)->withSession(['identity.version' => 1, 'identity.mfa' => [$editor->id, 1]]);
+    $series = AuditCatalogSeeder::SERIES;
+    $existingEpisode = AuditCatalogSeeder::EPISODE;
+    $season = DB::table('seasons')->where('title_id', $series)->value('id');
+    $episodeUrl = "/admin/titles/$series/episodes";
+    $metadata = ['season_id' => $season, 'number' => 2, 'name' => 'Segundo episódio', 'duration_seconds' => 30];
+
+    $this->get(route('admin.title', $series))->assertOk()
+        ->assertSee('Arquivo do episódio (opcional)')->assertSee('Enviar vídeo');
+    $this->postJson($episodeUrl, $metadata + ['video_name' => 'episodio.txt'])
+        ->assertUnprocessable()->assertJsonValidationErrors('video_name');
+    $this->assertDatabaseMissing('episodes', ['season_id' => $season, 'number' => 2]);
+
+    $created = $this->postJson($episodeUrl, $metadata + ['video_name' => 'segundo-episodio.mkv'])->assertOk();
+    $episode = DB::table('episodes')->where('season_id', $season)->where('number', 2)->value('id');
+    $video = DB::table('media_versions')->where('episode_id', $episode)->value('id');
+    $created->assertJsonPath('ticketUrl', route('admin.video.ticket', ['title' => $series, 'version' => $video]))
+        ->assertJsonPath('destination', route('admin.title', ['title' => $series, 'episode' => $episode, 'envio' => $video]).'#episodio-'.$episode);
+    $this->assertDatabaseHas('episodes', ['id' => $episode, 'published_at' => null, 'active_video_id' => null]);
+    $this->assertDatabaseHas('media_versions', ['id' => $video, 'title_id' => null, 'source_ref' => 'segundo-episodio.mkv', 'state' => 'pending']);
+    $this->postJson($created->json('ticketUrl'))->assertOk();
+
+    $existing = $this->postJson(route('admin.upload.store', $series), [
+        'episode_id' => $existingEpisode, 'kind' => 'video', 'source_ref' => 'nova-versao.mp4',
+    ])->assertOk();
+    $newVideo = DB::table('media_versions')->where('episode_id', $existingEpisode)->where('source_ref', 'nova-versao.mp4')->value('id');
+    $existing->assertJsonPath('ticketUrl', route('admin.video.ticket', ['title' => $series, 'version' => $newVideo]));
+    $this->assertDatabaseHas('episodes', ['id' => $existingEpisode, 'active_video_id' => AuditCatalogSeeder::EPISODE_VIDEO]);
+    $this->assertDatabaseCount('pending_publications', 0);
+});
 
 it('rejeita números repetidos no mesmo escopo sem perder os dados do formulário', function () {
     $this->seed(AuditCatalogSeeder::class);
@@ -825,6 +985,38 @@ it('pesquisa a lista completa por título ou slug e preserva a pesquisa na pagin
         ->assertDontSee('Painel editorial')->assertDontSee('Nova obra');
     $this->get('/admin?q=%25')->assertOk()->assertSee('Nenhuma obra encontrada')->assertSee('Ver todas as obras');
     $this->get('/admin?q[]=x')->assertUnprocessable();
+
+    DB::table('titles')->where('id', AuditCatalogSeeder::SERIES)->update(['withdrawn_at' => now()]);
+    $this->get('/admin?publicacao=publicadas')->assertOk()->assertSee('Estação das Orquídeas')
+        ->assertDontSee('Relógio de Papel')->assertDontSee('Ficção 25');
+    $this->get('/admin?publicacao=nao-publicadas&q=FICCAO')->assertOk()->assertSee('25 resultados')
+        ->assertSee('publicacao=nao-publicadas')->assertSee('q=FICCAO')->assertDontSee('Estação das Orquídeas');
+    $this->get('/admin?publicacao=nao-publicadas&q=FICCAO&page=2')->assertOk()->assertSee('Ficção 9');
+    $this->get('/admin?publicacao=nao-publicadas&q=Relogio', ['X-Requested-With' => 'XMLHttpRequest'])
+        ->assertOk()->assertSee('Relógio de Papel')->assertSee('Retirada')->assertSee('1 resultado');
+    $this->get('/admin?publicacao=publicadas&q=Relogio')->assertOk()->assertSee('Nenhuma obra encontrada');
+    $this->get('/admin?publicacao[]=publicadas')->assertUnprocessable();
+});
+
+it('mostra a miniatura do rascunho apenas para quem pode consultar a capa editorial', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    DB::table('titles')->where('id', AuditCatalogSeeder::FILM)->update(['published_at' => null, 'active_art_id' => null]);
+    $preview = route('admin.cover.preview', [AuditCatalogSeeder::FILM, AuditCatalogSeeder::ART]);
+    $publicCover = route('catalog.art', AuditCatalogSeeder::ART);
+    $seriesCover = route('catalog.art', AuditCatalogSeeder::SERIES_ART);
+
+    $editor = editorialUser(['editor']);
+    $this->actingAs($editor)->withSession(['identity.version' => 1, 'identity.mfa' => [$editor->id, 1]]);
+    $this->get('/admin')->assertOk()->assertSee($seriesCover)->assertSee($preview)->assertDontSee($publicCover);
+    $this->get('/admin?publicacao=nao-publicadas', ['X-Requested-With' => 'XMLHttpRequest'])
+        ->assertOk()->assertSee($preview);
+    $this->get($preview)->assertOk()->assertHeader('Content-Type', 'image/png');
+    $this->get($publicCover)->assertNotFound();
+
+    $identity = editorialUser(['identity']);
+    $this->actingAs($identity)->withSession(['identity.version' => 1, 'identity.mfa' => [$identity->id, 1]]);
+    $this->get('/admin')->assertOk()->assertSee($seriesCover)->assertDontSee($preview);
+    $this->get($preview)->assertForbidden();
 });
 
 it('exige edição e publicação juntas para deletar uma obra', function (string $role) {
