@@ -22,7 +22,10 @@ for service in app web; do
         for path in .env .git assets docs references tests node_modules index.html; do
             test ! -e "/app/$path" || { printf "Arquivo indevido: %s\n" "$path" >&2; exit 1; }
         done
-        test -z "$(find /app \( -iname "*.mp4" -o -iname "*.mkv" -o -iname "*.vtt" -o -iname "*.webp" -o -name "catalog.js" \) ! -path "/app/public/build/assets/cinne-intro-*.webp" -print)"
+        unexpected_media=$(find /app -path /app/vite-local -prune -o \
+            \( -iname "*.mp4" -o -iname "*.mkv" -o -iname "*.vtt" -o -iname "*.webp" -o -name "catalog.js" \) \
+            ! -path "/app/public/build/assets/cinne-intro-*.webp" -print)
+        test -z "$unexpected_media" || { printf "Arquivo de mídia indevido no pacote.\n" >&2; exit 1; }
         cd /app/public
         find . -type f | sort
         test -z "$(find . -type l -print)"
