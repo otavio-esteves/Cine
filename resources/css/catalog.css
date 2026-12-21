@@ -131,8 +131,8 @@ main:focus, #hero-heading:focus, #title-heading:focus, #browse-title:focus { out
 .profile-avatar-gatuno { background: url('../images/profile-avatar-gatuno.jpg') center / cover no-repeat; }
 .profile-avatar-montanhista { background: url('../images/profile-avatar-montanhista.jpg') center / cover no-repeat; }
 .profile-avatar-partitura { background: url('../images/profile-avatar-partitura.jpg') center / cover no-repeat; }
-.header-tools .header-sign-in, .mobile-nav .header-sign-in { background: var(--accent); color: #041018; font-weight: 750; text-shadow: none; }
-.header-tools .header-sign-in:hover, .mobile-nav .header-sign-in:hover { background: #85ceff; color: #041018; }
+.header-tools .header-sign-in { background: var(--accent); color: #041018; font-weight: 750; text-shadow: none; }
+.header-tools .header-sign-in:hover { background: #85ceff; color: #041018; }
 .mobile-nav, .browse-types { display: none; }
 
 .hero { position: relative; isolation: isolate; display: grid; grid-template-rows: 1fr auto; align-items: center; row-gap: clamp(13px,2.5svh,26px); min-height: clamp(490px,74svh,860px); margin-top: calc(-1 * var(--nav)); padding: calc(var(--nav) + clamp(20px,4svh,48px)) var(--pad) clamp(16px,2.8svh,30px); background: var(--bg); overflow: hidden; touch-action: pan-y; }
@@ -399,7 +399,7 @@ dialog[open] { animation: dialog-in .25s var(--ease) both; }
   .mobile-nav-editorial { grid-template-columns: repeat(6,minmax(0,1fr)); }
   .mobile-nav .mobile-editorial { color: var(--accent); }
   .mobile-nav a[aria-current] { color: var(--accent); }
-  .mobile-nav .header-sign-in { margin: 2px; min-height: 44px; border-radius: 10px; }
+  .mobile-nav .mobile-sign-in .ico { width: 34px; height: 34px; padding: 6px; border: 1px solid var(--line); border-radius: 50%; background: #ffffff14; color: var(--text); }
 
   .browse-page .browse { display: grid; align-items: start; grid-template-columns: minmax(0,1fr); gap: 12px; margin-bottom: 16px; }
   .browse h1 { overflow-wrap: anywhere; }

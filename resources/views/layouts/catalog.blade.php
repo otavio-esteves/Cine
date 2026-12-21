@@ -59,12 +59,11 @@
         @if ($showEditorial)
             <a class="mobile-editorial" href="{{ route('admin.index') }}" aria-label="Painel editorial"><x-icon name="film" /><span>Editorial</span></a>
         @endif
-        <a @class(['header-sign-in' => $accountUser === null]) href="{{ $accountUrl }}" aria-label="{{ $accountLabel }}" @if ($onAccountPage) aria-current="true" @endif>
+        <a @class(['mobile-sign-in' => $accountUser === null]) href="{{ $accountUrl }}" aria-label="{{ $accountLabel }}" @if ($onAccountPage) aria-current="true" @endif>
             @if ($accountUser)
                 <x-account-avatar :user="$accountUser" />
             @else
                 <x-icon name="user" />
-                <span>{{ $accountLabel }}</span>
             @endif
         </a>
     </nav>
