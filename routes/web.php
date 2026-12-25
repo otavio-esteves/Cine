@@ -79,6 +79,7 @@ Route::prefix('admin')->middleware(['auth', ActiveAccount::class])->group(functi
         Route::get('/', [EditorialController::class, 'index'])->name('admin.index');
         Route::get('/storage', StorageController::class)->name('admin.storage');
         Route::delete('/storage/{version}', [StorageController::class, 'destroy'])->whereUuid('version')->name('admin.storage.destroy');
+        Route::delete('/storage/{version}/original', [StorageController::class, 'destroyOriginal'])->whereUuid('version')->name('admin.storage.destroy-original');
         Route::get('/accounts', [IdentityController::class, 'accounts'])->name('identity.accounts')->middleware('password.confirm');
         Route::post('/accounts', [IdentityController::class, 'invite'])->middleware(['password.confirm', 'throttle:identity-provisioning']);
         Route::delete('/accounts/invites/{id}', [IdentityController::class, 'revoke'])->whereNumber('id')

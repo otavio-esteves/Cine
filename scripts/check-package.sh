@@ -37,6 +37,7 @@ for service in app web; do
         test -z "$(find . -type l -print)"
     ' | awk '
         /^\.\/index\.php$/ || /^\.\/build\/manifest\.json$/ || /^\.\/build\/assets\/[[:alnum:]_-]+-[[:alnum:]_-]+\.(css|js)$/ || /^\.\/build\/assets\/(inter|barlow-condensed-800|bricolage-grotesque-cinne)-[[:alnum:]_-]+\.woff2$/ || /^\.\/build\/assets\/profile-avatars-[[:alnum:]_-]+\.jpg$/ { print; next }
+        /^\.\/build\/assets\/hls\.worker-[[:alnum:]_-]+\.js$/ { print; next }
         /^\.\/build\/assets\/profile-avatar-(axolote|astronauta|jardineira|samambaia|gatuno|montanhista|partitura)-[[:alnum:]_-]+\.jpg$/ { print; next }
         /^\.\/build\/assets\/cinne-intro-[[:alnum:]_-]+\.webp$/ || /^\.\/build\/assets\/cinne-icon-[[:alnum:]_-]+\.svg$/ { print; next }
         { print "Arquivo público fora da lista: " $0 > "/dev/stderr"; invalid=1 }

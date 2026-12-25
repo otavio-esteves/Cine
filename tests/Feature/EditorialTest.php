@@ -65,7 +65,7 @@ it('restringe a consulta de armazenamento e distingue vídeos vinculados de arqu
     $data = [
         'sampled_at' => now()->timestamp, 'volume' => ['total' => 10737418240, 'used' => 1073741824, 'free' => 9663676416],
         'allocated' => 8192, 'entries' => [
-            ['id' => AuditCatalogSeeder::VIDEO, 'state' => 'processed', 'format' => 'mkv', 'files' => 5, 'bytes' => $bytes],
+            ['id' => AuditCatalogSeeder::VIDEO, 'state' => 'processed', 'format' => 'mkv', 'files' => 5, 'bytes' => $bytes, 'original_removable' => true],
             ['id' => $orphan, 'state' => 'processed', 'format' => 'mp4', 'files' => 5, 'bytes' => $bytes],
         ],
     ];
@@ -82,12 +82,46 @@ it('restringe a consulta de armazenamento e distingue vídeos vinculados de arqu
     $this->actingAs($identity)->withSession(['identity.version' => 1, 'identity.mfa' => [$identity->id, 1]]);
     $this->get($url)->assertOk()->assertSee('Volume de vídeo')->assertSee('9,0 GiB livres')
         ->assertSee('Estação das Orquídeas')->assertSee('Arquivo sem vínculo')->assertSee('Faixas de áudio')
+        ->assertSee(route('admin.storage.destroy-original', AuditCatalogSeeder::VIDEO))
+        ->assertDontSee(route('admin.storage.destroy-original', $orphan))
         ->assertDontSee('/srv/media');
     $this->get(route('admin.storage', ['q' => 'estacao']))->assertOk()
         ->assertSee('Estação das Orquídeas')->assertDontSee('Arquivo sem vínculo');
     $this->get(route('admin.storage', ['sem_vinculo' => '1']))->assertOk()
         ->assertSee($orphan)->assertDontSee('Estação das Orquídeas');
     $this->get($url)->assertOk()->assertSee('O inventário do provedor de vídeo está indisponível.')->assertSee('Banco do Cine');
+});
+
+it('preserva a versão ativa, a publicação e as legendas ao deletar o arquivo original', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $version = AuditCatalogSeeder::VIDEO;
+    $url = route('admin.storage.destroy-original', $version);
+    $endpoint = "http://vod:8099/internal/storage/$version/original";
+    Http::fake([$endpoint => Http::sequence()->pushStatus(409)->pushStatus(412)->pushStatus(204)]);
+
+    $editor = editorialUser(['editor']);
+    $this->actingAs($editor)->withSession(['identity.version' => 1, 'identity.mfa' => [$editor->id, 1]]);
+    $this->delete($url, ['confirm' => 1])->assertForbidden();
+
+    $identity = editorialUser(['identity']);
+    $this->actingAs($identity)->withSession(['identity.version' => 1, 'identity.mfa' => [$identity->id, 1]]);
+    $this->delete($url)->assertSessionHasErrors('confirm');
+    Http::assertNothingSent();
+    $this->delete($url, ['confirm' => 1])->assertSessionHasErrors('storage');
+    $this->delete($url, ['confirm' => 1])->assertSessionHasErrors([
+        'storage' => 'Confira uma cópia independente e íntegra antes de deletar o original.',
+    ]);
+    $this->assertDatabaseMissing('audit_events', ['action' => 'vod.original_deleted', 'resource' => $version]);
+
+    $captions = DB::table('caption_tracks')->get();
+    $this->delete($url, ['confirm' => 1, 'q' => 'estação'])
+        ->assertRedirect(route('admin.storage', ['q' => 'estação']))
+        ->assertSessionHas('status', 'Original deletado. A reprodução continua disponível.');
+    Http::assertSent(fn ($request) => $request->method() === 'DELETE' && $request->url() === $endpoint);
+    $this->assertDatabaseHas('titles', ['id' => AuditCatalogSeeder::FILM, 'active_video_id' => $version]);
+    $this->assertDatabaseHas('media_versions', ['id' => $version, 'state' => 'ready']);
+    $this->assertDatabaseHas('audit_events', ['action' => 'vod.original_deleted', 'resource' => $version, 'actor_id' => $identity->id]);
+    expect(DB::table('caption_tracks')->get()->all())->toEqual($captions->all());
 });
 
 it('deleta arquivos sem vínculo e versões fora de uso após confirmação', function () {

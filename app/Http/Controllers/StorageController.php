@@ -67,11 +67,7 @@ final class StorageController
     {
         Gate::authorize('editorial', 'identity');
         abort_unless($vod->enabled() && $vod->provider() === 'local', 503);
-        $data = $request->validate([
-            'confirm' => 'accepted', 'q' => 'nullable|string|max:255',
-            'sem_vinculo' => 'nullable|boolean', 'page' => 'nullable|integer|min:1',
-        ]);
-        $destination = to_route('admin.storage', array_diff_key($data, ['confirm' => null]));
+        $destination = $this->deleteDestination($request);
         $actor = (int) $request->user()?->getAuthIdentifier();
 
         $protection = DB::transaction(function () use ($version, $vod, $publication, $actor): ?string {
@@ -105,6 +101,34 @@ final class StorageController
         Audit::record($actor, 'vod.files_deleted', $version);
 
         return $destination->with('status', 'Arquivos do vídeo deletados.');
+    }
+
+    public function destroyOriginal(Request $request, string $version, VodGateway $vod): RedirectResponse
+    {
+        Gate::authorize('editorial', 'identity');
+        $destination = $this->deleteDestination($request);
+
+        $status = $vod->deleteStoredOriginal($version);
+        if ($status !== 204) {
+            return $destination->withErrors(['storage' => match ($status) {
+                409 => 'O original está em uso ou a reprodução completa ainda precisa ser verificada.',
+                412 => 'Confira uma cópia independente e íntegra antes de deletar o original.',
+                default => 'Não foi possível confirmar a exclusão no servidor. Atualize a lista e tente novamente.',
+            }]);
+        }
+        Audit::record((int) $request->user()->getAuthIdentifier(), 'vod.original_deleted', $version);
+
+        return $destination->with('status', 'Original deletado. A reprodução continua disponível.');
+    }
+
+    private function deleteDestination(Request $request): RedirectResponse
+    {
+        $data = $request->validate([
+            'confirm' => 'accepted', 'q' => 'nullable|string|max:255',
+            'sem_vinculo' => 'nullable|boolean', 'page' => 'nullable|integer|min:1',
+        ]);
+
+        return to_route('admin.storage', array_diff_key($data, ['confirm' => null]));
     }
 
     private function media(): Builder

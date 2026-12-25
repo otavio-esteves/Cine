@@ -1,0 +1,12 @@
+# Sobreponha ao perfil VOD persistente para habilitar a conferência de originais.
+services:
+  vod:
+    environment:
+      CINE_VOD_BACKUP_PATH: /srv/media-backup
+    volumes:
+      - type: bind
+        source: ${CINE_VOD_BACKUP_DIR:?Informe o diretório do backup independente}
+        target: /srv/media-backup
+        read_only: true
+        bind:
+          create_host_path: false

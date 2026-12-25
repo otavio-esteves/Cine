@@ -119,6 +119,10 @@
                                     @if ($media?->title_id)
                                         <a class="btn editorial-compact" href="{{ route('admin.title', $media->title_id) }}">Abrir ficha</a>
                                     @endif
+                                    @if ($entry['original_removable'] ?? false)
+                                        <button class="btn editorial-compact editorial-danger" type="button" data-storage-delete
+                                            aria-haspopup="dialog" aria-controls="storage-original-{{ $entry['id'] }}"><x-icon name="trash" /> Deletar original</button>
+                                    @endif
                                     @if ($entry['protection'] === null)
                                         <button class="btn editorial-compact editorial-danger" type="button" data-storage-delete
                                             aria-haspopup="dialog" aria-controls="storage-delete-{{ $entry['id'] }}"><x-icon name="trash" /> Deletar arquivos</button>
@@ -126,6 +130,25 @@
                                         <p class="editorial-muted">{{ $entry['protection'] }}</p>
                                     @endif
                                 </div>
+                                @if ($entry['original_removable'] ?? false)
+                                    <dialog class="editorial-delete" id="storage-original-{{ $entry['id'] }}"
+                                        aria-labelledby="storage-original-heading-{{ $entry['id'] }}" aria-describedby="storage-original-note-{{ $entry['id'] }}">
+                                        <h2 id="storage-original-heading-{{ $entry['id'] }}">Deletar o arquivo original?</h2>
+                                        <p id="storage-original-note-{{ $entry['id'] }}">
+                                            {{ $media?->source_ref ?? $entry['id'] }} · {{ $size($entry['bytes']['original']) }}.
+                                            O original será apagado deste volume. A cópia independente, a reprodução e as legendas continuam disponíveis.
+                                        </p>
+                                        <form class="editorial-publish-actions" method="post" action="{{ route('admin.storage.destroy-original', $entry['id']) }}">
+                                            @csrf
+                                            @method('DELETE')
+                                            @if ($term !== '')<input type="hidden" name="q" value="{{ $term }}">@endif
+                                            @if ($unlinkedOnly)<input type="hidden" name="sem_vinculo" value="1">@endif
+                                            <input type="hidden" name="page" value="{{ $rows->currentPage() }}">
+                                            <button class="btn" type="button" data-storage-cancel-delete autofocus>Cancelar</button>
+                                            <button class="btn editorial-danger" name="confirm" value="1" type="submit">Deletar original</button>
+                                        </form>
+                                    </dialog>
+                                @endif
                                 @if ($entry['protection'] === null)
                                     <dialog class="editorial-delete" id="storage-delete-{{ $entry['id'] }}"
                                         aria-labelledby="storage-delete-heading-{{ $entry['id'] }}" aria-describedby="storage-delete-note-{{ $entry['id'] }}">

@@ -127,6 +127,7 @@ final class VodGateway
             'entries.*.id' => 'required|uuid|distinct',
             'entries.*.state' => 'required|in:waiting,processing,processed,failed,unknown',
             'entries.*.format' => 'present|nullable|in:mkv,mp4',
+            'entries.*.original_removable' => 'sometimes|boolean',
         ];
         foreach (['volume.used', 'volume.free', 'entries.*.files'] as $field) {
             $rules[$field] = 'required|integer|min:0';
@@ -141,13 +142,23 @@ final class VodGateway
 
     public function deleteStoredVideo(string $version): int
     {
+        return $this->deleteStorage($version, '');
+    }
+
+    public function deleteStoredOriginal(string $version): int
+    {
+        return $this->deleteStorage($version, '/original');
+    }
+
+    private function deleteStorage(string $version, string $suffix): int
+    {
         if (! $this->enabled() || $this->provider() !== 'local' || ! Str::isUuid($version)) {
             return 503;
         }
 
         try {
             return Http::withToken((string) config('cine.vod_key'))->withoutRedirecting()
-                ->connectTimeout(2)->timeout(15)->delete("http://vod:8099/internal/storage/$version")->status();
+                ->connectTimeout(2)->timeout(15)->delete("http://vod:8099/internal/storage/{$version}{$suffix}")->status();
         } catch (HttpClientException) {
             return 503;
         }

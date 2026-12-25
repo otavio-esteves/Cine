@@ -4,7 +4,11 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from service import add_audio_renditions, audio_master, package_full_video
+from service import (
+    adaptive_playback, add_audio_renditions, audio_master, package_full_video,
+    playback_video, playlist_segments, write_adaptive_master,
+)
+from storage_inventory import complete_playback
 
 
 with tempfile.TemporaryDirectory() as temporary:
@@ -64,4 +68,37 @@ with tempfile.TemporaryDirectory() as temporary:
         "-of", "json", str(full / "surround-audio/surround-init.mp4"),
     ], timeout=30))
     assert compatible["streams"] == [{"channels": 6, "channel_layout": "5.1"}]
+    assert complete_playback(surround_root)
+    metadata = full / "original-audio/info.json"
+    info = metadata.read_text()
+    metadata.write_text('{"codec": "ec-3"')
+    assert not complete_playback(surround_root)
+    assert b"original.m3u8" in audio_master(full, "index.m3u8")
+    assert audio_master(full, "audio-original-index.m3u8") is None
+    metadata.write_text(info)
+    assert complete_playback(surround_root)
     print("Dolby Digital Plus 5.1 empacotado sem alteração dos pacotes de áudio.")
+
+    irregular_root = root / "irregular"
+    full = irregular_root / "full"
+    full.mkdir(parents=True)
+    source = irregular_root / "source.mp4"
+    subprocess.run([
+        "ffmpeg", "-nostdin", "-v", "error",
+        "-f", "lavfi", "-i", "testsrc2=size=384x216:rate=24:duration=31",
+        "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=31",
+        "-c:v", "libx264", "-preset", "ultrafast", "-threads:v", "1", "-g", "2400", "-sc_threshold", "0",
+        "-force_key_frames", "0,5.958333,8,12,20,23.958333,25,29.958333",
+        "-c:a", "aac", str(source),
+    ], timeout=120, check=True)
+    package_full_video(source, full)
+    reference = playlist_segments(full / "index.m3u8")
+    assert len(reference) >= 4 and min(length for length, _ in reference[:-1]) < 3.5
+    adaptive_playback(irregular_root)
+    light = playlist_segments(full / "adaptive/leve.m3u8")
+    assert len(light) == len(reference)
+    video, _ = playback_video(full / "index.m3u8")
+    last_length, last_size = reference[-1]
+    reference[-1] = (last_length + 0.125, last_size)
+    write_adaptive_master(full / "index.m3u8", full / "adaptive", video, reference)
+    print("A qualidade leve preserva os segmentos irregulares e os tempos finais de áudio e vídeo.")
