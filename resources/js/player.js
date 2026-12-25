@@ -205,6 +205,7 @@ function init(player) {
             retries = 0;
             retryPosition = null;
             unavailableAudio.clear();
+            qualityState.preference = '-1';
             void load('Sintonizando…');
         } catch {
             if (!attempt.signal.aborted) live.timer = globalThis.setTimeout(switchProgram, 3000);
@@ -297,14 +298,20 @@ function init(player) {
         for (const [index, level] of levels.entries()) {
             const height = level.height ? String(level.height) + 'p' : 'Variante ' + (index + 1);
             const path = new globalThis.URL(level.url, location.origin).pathname;
-            const original = level.original || path.endsWith('/original.m3u8');
-            quality.add(new globalThis.Option(original ? 'Original · ' + height : height, String(index)));
+            // The signed directory and order of variants can change on reconnect.
+            const name = path.split('/').pop();
+            const original = level.original || name === 'original.m3u8';
+            quality.add(new globalThis.Option(original ? 'Original · ' + height : height, name));
         }
         qualityState.levels = levels;
         selectedQuality = qualityState.preference;
-        qualityLabel.hidden = levels.length < 2;
-        if (Number(selectedQuality) >= levels.length) selectedQuality = '-1';
         syncQuality();
+        if (quality.selectedIndex === -1) {
+            recover();
+            return false;
+        }
+        qualityLabel.hidden = levels.length < 2 && selectedQuality === '-1';
+        return true;
     }
 
     function syncQuality() {
@@ -441,7 +448,7 @@ function init(player) {
 
     function supportsAudio(codec, native) {
         const mediaType = `audio/mp4; codecs="${codec}"`;
-        const mediaSource = globalThis.ManagedMediaSource ?? globalThis.MediaSource;
+        const mediaSource = globalThis.MediaSource ?? globalThis.ManagedMediaSource;
         return native ? Boolean(video.canPlayType(mediaType)) : mediaSource?.isTypeSupported(mediaType) === true;
     }
 
@@ -453,7 +460,7 @@ function init(player) {
     function applyNativeQuality() {
         const { url, levels } = nativeSource;
         holdFrame();
-        const level = selectedQuality === '-1' ? qualityCap() : Number(selectedQuality);
+        const level = selectedQuality === '-1' ? qualityCap() : quality.selectedIndex - 1;
         video.src = levels[level]?.url ?? url;
         if (resume !== null) video.currentTime = resume;
     }
@@ -632,17 +639,15 @@ function init(player) {
             expires = Date.parse(authorization.expiresAt);
             const signedUrl = deliveryUrl(authorization.url, '/vod/play/');
             const nativeSupport = video.canPlayType('application/vnd.apple.mpegurl');
+            const hls = !nativeSupport || globalThis.MediaSource ? import('hls.js').catch(() => null) : null;
             const { levels, audio } = await playbackManifest(signedUrl, attempt.signal);
             if (attempt.signal.aborted) return;
             const nativeAudio = nativeSupport ? chooseAudio(audio, true) : undefined;
-            const prefersNative = nativeSupport && (nativeFallback || nativeSupport === 'probably'
+            const prefersNative = nativeSupport && (nativeFallback
                 || !globalThis.MediaSource || (nativeAudio && !supportsAudio(nativeAudio.codec, false)));
             let Hls;
             if (!prefersNative) {
-                const module = await import('hls.js').catch(error => {
-                    if (!nativeSupport) throw error;
-                    return null;
-                });
+                const module = await hls;
                 if (attempt.signal.aborted) return;
                 if (module?.default.isSupported()) Hls = module.default;
             }
@@ -663,11 +668,11 @@ function init(player) {
                 installCaptions(authorization, readLocal('captions', playbackDefaults.captions) === true);
             }
             if (native) {
+                if (!showQualities(levels)) return;
                 const nativeLevels = selectedAudio ? levels.map(level => ({
                     ...level, url: new globalThis.URL(`audio-${selectedAudio.kind}-${level.original ? 'full' : 'light'}.m3u8`, signedUrl).href,
                 })) : levels;
                 nativeSource = { url, levels: nativeLevels };
-                showQualities(levels);
                 video.preload = 'auto';
                 applyNativeQuality();
             } else {
@@ -676,12 +681,12 @@ function init(player) {
                     startPosition, workerPath: hlsWorkerPath, autoStartLoad: false,
                     xhrSetup: loadWithRenewableTicket(attempt, authorization, signedUrl),
                     backBufferLength: live ? 30 : 45, maxBufferLength: 45, maxMaxBufferLength: 60,
-                    preserveManualLevelOnError: true,
+                    preferManagedMediaSource: false, preserveManualLevelOnError: true,
                 });
                 engine.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
-                    showQualities(data.levels.map(level => ({ height: level.height, url: level.url[0] })));
-                    engine.startLevel = Number(selectedQuality);
-                    if (selectedQuality !== '-1') engine.loadLevel = Number(selectedQuality);
+                    if (!showQualities(data.levels.map(level => ({ height: level.height, url: level.url[0] })))) return;
+                    engine.startLevel = quality.selectedIndex - 1;
+                    if (selectedQuality !== '-1') engine.loadLevel = quality.selectedIndex - 1;
                     engine.autoLevelCapping = qualityCap();
                     engine.startLoad(startPosition);
                 });
@@ -691,7 +696,12 @@ function init(player) {
                     syncQuality();
                 });
                 engine.on(Hls.Events.ERROR, (_, data) => {
-                    if (data.fatal && !attempt.signal.aborted && retryTimer === undefined) {
+                    if (attempt.signal.aborted || retryTimer !== undefined) return;
+                    // HLS.js can switch the load level on error even with a manual level set.
+                    if (!engine.autoLevelEnabled && engine.loadLevel !== engine.manualLevel) {
+                        engine.stopLoad();
+                        recover();
+                    } else if (data.fatal) {
                         const mediaError = data.type === Hls.ErrorTypes.MEDIA_ERROR
                             || data.details === Hls.ErrorDetails.MANIFEST_INCOMPATIBLE_CODECS_ERROR;
                         if (nativeSupport && mediaError && !nativeFallback) {
@@ -757,6 +767,10 @@ function init(player) {
     function handleBuffering() {
         if (!sourceReady || !playWanted || video.ended || video.readyState >= video.HAVE_FUTURE_DATA
             || !loading.hidden || bufferingTimer !== undefined) return;
+        if (nativeSource && Date.now() >= expires) {
+            recover();
+            return;
+        }
         watchPlayback();
         bufferingTimer = globalThis.setTimeout(() => {
             bufferingTimer = undefined;
@@ -777,10 +791,10 @@ function init(player) {
             resume ??= video.currentTime;
             void load();
         } else if (engine) {
-            const level = Number(selectedQuality);
+            const level = quality.selectedIndex - 1;
             engine.autoLevelCapping = qualityCap();
             if (level === -1 || level === engine.currentLevel) engine.loadLevel = level;
-            else engine.nextLevel = level;
+            else engine.currentLevel = level;
         } else {
             resume ??= video.currentTime;
             showBuffering();

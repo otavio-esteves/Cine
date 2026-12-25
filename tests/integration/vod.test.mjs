@@ -444,15 +444,19 @@ test('ao terminar o episódio permite cancelar, avançar já ou deixar a contage
         const first = '/watch/relogio-de-papel/episodes/10000000-0000-4000-8000-000000000003';
         const next = '/watch/relogio-de-papel/episodes/10000000-0000-4000-8000-000000000101';
         await page.clock.install();
-        await page.route('**' + first, async route => {
-            const response = await route.fetch();
-            const panel = `<section data-player-next hidden>
-                <p role="timer" data-next-countdown></p>
-                <button data-next-cancel>Cancelar</button>
-                <a data-next-play href="${next}">Próximo episódio</a>
-            </section>`;
-            await route.fulfill({ response, body: (await response.text()).replace('</main>', panel + '</main>') });
-        });
+        // Let Chromium load the real document and its assets from the same local network.
+        await page.addInitScript(({ first, next }) => {
+            const { document, location } = globalThis;
+            if (location.pathname !== first) return;
+            document.addEventListener('readystatechange', () => {
+                if (document.readyState !== 'interactive') return;
+                document.querySelector('[data-player]').insertAdjacentHTML('beforeend', `<section data-player-next hidden>
+                    <p role="timer" data-next-countdown></p>
+                    <button data-next-cancel>Cancelar</button>
+                    <a data-next-play href="${next}">Próximo episódio</a>
+                </section>`);
+            });
+        }, { first, next });
         await page.route('**' + next, route => route.fulfill({ contentType: 'text/html', body: '<h1>Segundo episódio</h1>' }));
         for (const action of ['cancelar', 'avançar', 'automático']) {
             await page.goto(first);
@@ -585,13 +589,15 @@ for (const mode of ['sob demanda', 'ao vivo']) {
             const page = await browser.newPage({ baseURL: env.CINE_CATALOG_AUDIT_URL });
             const episode = '/watch/relogio-de-papel/episodes/10000000-0000-4000-8000-000000000003';
             if (mode === 'ao vivo') {
-                await page.route('**/tv', async route => {
-                    const response = await route.fetch();
-                    const body = (await response.text())
-                        .replace(/data-authorize="[^"]+"/, 'data-authorize="/playback/10000000-0000-4000-8000-000000000007/authorize"')
-                        .replace(/data-tv-position="[^"]+"/, 'data-tv-position="0"')
-                        .replace(/data-tv-remaining="[^"]+"/, 'data-tv-remaining="3600"');
-                    await route.fulfill({ response, body });
+                await page.addInitScript(() => {
+                    const { document } = globalThis;
+                    document.addEventListener('readystatechange', () => {
+                        if (document.readyState !== 'interactive') return;
+                        const player = document.querySelector('[data-player]');
+                        player.dataset.authorize = '/playback/10000000-0000-4000-8000-000000000007/authorize';
+                        player.dataset.tvPosition = '0';
+                        player.dataset.tvRemaining = '3600';
+                    });
                 });
             }
             await page.addInitScript(() => {
@@ -651,11 +657,90 @@ export default class extends Hls {
     });
 }
 
-test('renova a reprodução nativa e troca a qualidade preservando posição e pausa', { timeout: 30000 }, async () => {
+test('renova o acesso aos segmentos HLS durante a reprodução sem recarregar o vídeo', { timeout: 30000 }, async () => {
     const browser = await chromium.launch();
     try {
         const page = await browser.newPage({ baseURL: env.CINE_CATALOG_AUDIT_URL });
         await page.addInitScript(() => {
+            globalThis.document.addEventListener('loadedmetadata', event => {
+                const video = event.target;
+                video.dataset.metadataLoads = String(Number(video.dataset.metadataLoads ?? 0) + 1);
+            }, true);
+        });
+        let authorizations = 0;
+        await page.route('**/playback/*/authorize', async route => {
+            const response = await route.fetch();
+            const json = await response.json();
+            if (++authorizations === 1) json.expiresAt = new Date(Date.now() + 30000).toISOString();
+            await route.fulfill({ response, json });
+        });
+        await page.route(/\/vod\/play\/.*\/(?:small|large)-\d+\.ts$/, async route => {
+            const response = await route.fetch();
+            await page.clock.setFixedTime(new Date(Date.now() + 35000));
+            await route.fulfill({ response });
+        }, { times: 1 });
+
+        await page.goto('/watch/relogio-de-papel/episodes/10000000-0000-4000-8000-000000000003');
+        await waitForPlayback(page);
+        await page.waitForFunction(() => globalThis.document.querySelector('video').currentTime > 2);
+        assert.equal(authorizations, 2);
+        assert.match(await page.locator('video').getAttribute('src'), /^blob:/);
+        assert.equal(await page.locator('video').getAttribute('data-metadata-loads'), '1');
+    } finally {
+        await browser.close();
+    }
+});
+
+test('mantém a qualidade manual do HLS após falha de segmento e reconexão', { timeout: 30000 }, async () => {
+    const browser = await chromium.launch();
+    try {
+        const page = await browser.newPage({ baseURL: env.CINE_CATALOG_AUDIT_URL });
+        let authorizations = 0;
+        let manual = false;
+        const segments = [];
+        // Keep automatic playback on the small variant until the viewer selects the large one.
+        await page.route('**/vod/play/**/index.m3u8', route => route.fulfill({
+            contentType: 'application/vnd.apple.mpegurl',
+            body: '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=280000\nsmall.m3u8\n'
+                + '#EXT-X-STREAM-INF:BANDWIDTH=500000000\nlarge.m3u8\n',
+        }));
+        await page.route('**/playback/*/authorize', route => {
+            authorizations++;
+            return route.continue();
+        });
+        await page.route(/\/(small|large)-\d+\.ts$/, route => {
+            if (!manual) return route.continue();
+            const name = new URL(route.request().url()).pathname.split('/').pop();
+            segments.push(name);
+            if (authorizations === 1) return route.fulfill({ status: 404 });
+            return route.continue();
+        });
+        await page.goto('/watch/relogio-de-papel/episodes/10000000-0000-4000-8000-000000000003');
+        await waitForPlayback(page);
+        await page.getByLabel('Opções de reprodução').click();
+        const quality = page.getByLabel('Qualidade');
+        manual = true;
+        await Promise.all([
+            page.waitForResponse(response => /\/large-\d+\.ts$/.test(response.url()) && response.ok(), { timeout: 10000 }),
+            quality.selectOption('large.m3u8'),
+        ]);
+        await page.waitForFunction(() => globalThis.document.querySelector('video').currentTime > 2);
+        assert.equal(authorizations, 2);
+        assert.ok(segments.length >= 2);
+        assert.ok(segments.every(name => name.startsWith('large-')));
+        assert.equal(await quality.inputValue(), 'large.m3u8');
+    } finally {
+        await browser.close();
+    }
+});
+
+test('renova a reprodução nativa e troca a qualidade preservando posição e pausa', { timeout: 30000 }, async () => {
+    const browser = await chromium.launch();
+    try {
+        const page = await browser.newPage({ baseURL: env.CINE_CATALOG_AUDIT_URL });
+        page.setDefaultTimeout(5000);
+        await page.addInitScript(() => {
+            Object.defineProperty(globalThis, 'MediaSource', { value: undefined });
             const media = globalThis.HTMLVideoElement.prototype;
             media.canPlayType = () => 'probably';
             Object.defineProperties(media, {
@@ -692,10 +777,11 @@ test('renova a reprodução nativa e troca a qualidade preservando posição e p
             if (authorizations === 1) json.expiresAt = new Date(Date.now() - 1000).toISOString();
             await route.fulfill({ response, json });
         });
+        const light = '#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=640x360\nleve.m3u8\n';
+        const original = '#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=1280x720\noriginal.m3u8\n';
         await page.route('**/vod/play/**/index.m3u8', route => route.fulfill({
             contentType: 'application/vnd.apple.mpegurl',
-            body: '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=640x360\nleve.m3u8\n'
-                + '#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=1280x720\noriginal.m3u8\n',
+            body: '#EXTM3U\n' + (authorizations > 2 ? original + light : light + original),
         }));
         await page.goto('/watch/relogio-de-papel/episodes/10000000-0000-4000-8000-000000000003');
         const video = page.locator('video');
@@ -720,6 +806,10 @@ test('renova a reprodução nativa e troca a qualidade preservando posição e p
         await quality.selectOption({ label: 'Original · 720p' });
         assert.match(await video.getAttribute('data-source-url'), /\/original\.m3u8$/);
         assert.deepEqual(await video.evaluate(element => [element.paused, element.currentTime]), [true, 2]);
+        await video.evaluate(element => element.dispatchEvent(new globalThis.Event('error')));
+        await page.waitForFunction(() => globalThis.document.querySelector('video').dataset.sourceLoads === '4');
+        assert.match(await video.getAttribute('data-source-url'), /\/original\.m3u8$/);
+        assert.equal(await quality.inputValue(), 'original.m3u8');
         await quality.selectOption({ label: '360p' });
         assert.match(await video.getAttribute('data-source-url'), /\/leve\.m3u8$/);
         assert.deepEqual(await video.evaluate(element => [element.paused, element.currentTime]), [true, 2]);
@@ -730,7 +820,7 @@ test('renova a reprodução nativa e troca a qualidade preservando posição e p
         await video.click();
         assert.equal(await settings.getAttribute('open'), null);
         assert.equal(await video.evaluate(element => element.paused), true);
-        assert.equal(authorizations, 2);
+        assert.equal(authorizations, 3);
     } finally {
         await browser.close();
     }
