@@ -5,7 +5,11 @@
     <h3 class="search-info">{{ $heading }}</h3>
     @foreach ($titles as $title)
         <a class="search-result" href="{{ route('catalog.title', $title->slug) }}" data-title-link="{{ $title->id }}">
-            <img src="{{ route('catalog.art', $title->active_art_id) }}" alt="" loading="lazy">
+            @if ($title->active_art_id)
+                <img src="{{ route('catalog.art', $title->active_art_id) }}" alt="" loading="lazy">
+            @else
+                <span aria-hidden="true"></span>
+            @endif
             <span><strong>{{ $title->name }}</strong><small>@if ($title->year){{ $title->year }} · @endif {{ $title->type === 'series' ? 'Série' : 'Filme' }}</small></span>
             <x-icon name="right" />
         </a>

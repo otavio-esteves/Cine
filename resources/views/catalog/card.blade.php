@@ -1,7 +1,9 @@
 <li @class(['card', 'poster' => $poster ?? false]) data-id="{{ $title->id }}" data-legacy-id="{{ $title->legacy_id }}">
     <a class="card-main" href="{{ route('catalog.title', $title->slug) }}" data-title-link="{{ $title->id }}">
         <span class="card-media">
-            <img src="{{ route('catalog.art', $title->active_art_id) }}" alt="" loading="lazy" decoding="async">
+            @if ($title->active_art_id)
+                <img src="{{ route('catalog.art', $title->active_art_id) }}" alt="" loading="lazy" decoding="async">
+            @endif
             <span class="card-wordmark">{{ $title->name }}</span>
         </span>
         @if ($showMeta ?? true)

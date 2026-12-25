@@ -45,9 +45,7 @@ final class CatalogController
         if ($home) {
             $landing = $feed->home($catalog, $sort);
             $filmIds = $landing['highlights']->where('type', 'film')->pluck('id');
-            $playableFilms = ($catalog->previewEnabled() && $filmIds->isNotEmpty()
-                ? $catalog->titles()->whereIn('titles.id', $filmIds)->pluck('id')
-                : $filmIds)->flip();
+            $playableFilms = $catalog->titles()->whereIn('titles.id', $filmIds)->pluck('id')->flip();
 
             return view('catalog.home', $landing + compact('playableFilms'));
         }
@@ -130,14 +128,15 @@ final class CatalogController
         abort_if($title === null, 404);
         $title->duration_seconds = $title->playback_duration_seconds;
         $preview = $catalog->previewEnabled();
-        $canWatchTitle = ! $preview || $catalog->titles()->where('titles.id', $title->id)->exists();
+        $canWatchTitle = (! $preview && ! $title->list_without_video) || $catalog->titles()->where('titles.id', $title->id)->exists();
         $seasons = collect();
         $season = null;
         $episodes = null;
         $playableEpisodes = collect();
         if ($title->type === 'series') {
-            $previewEpisodes = $preview && str_starts_with((string) $title->legacy_id, 'tmdb-tv-');
-            $eligible = $catalog->episodes($previewEpisodes)->where('seasons.title_id', $title->id);
+            $listEpisodes = $title->list_without_video
+                || ($preview && str_starts_with((string) $title->legacy_id, 'tmdb-tv-'));
+            $eligible = $catalog->episodes($listEpisodes)->where('seasons.title_id', $title->id);
             $perPage = 12;
             $episodeColumns = ['episodes.id', 'episodes.number', 'episodes.name', 'episodes.tmdb_still_path'];
             $number = $request->integer('temporada');
@@ -147,7 +146,7 @@ final class CatalogController
                     ->simplePaginate($perPage, $episodeColumns, 'pagina', $page)
                     ->appends(['temporada' => $number])->fragment('episodes-title');
                 if ($canWatchTitle) {
-                    $playableEpisodes = $this->playableEpisodes($catalog, collect($episodes->items())->pluck('id'), $previewEpisodes);
+                    $playableEpisodes = $this->playableEpisodes($catalog, collect($episodes->items())->pluck('id'), $listEpisodes);
                 }
 
                 return view('catalog.episode-items', compact('title', 'episodes', 'playableEpisodes'));
@@ -163,7 +162,7 @@ final class CatalogController
                     ->paginate($perPage, $episodeColumns, 'pagina', $page, $total)
                     ->appends(['temporada' => $season->number])->fragment('episodes-title');
                 if ($canWatchTitle) {
-                    $playableEpisodes = $this->playableEpisodes($catalog, collect($episodes->items())->pluck('id'), $previewEpisodes);
+                    $playableEpisodes = $this->playableEpisodes($catalog, collect($episodes->items())->pluck('id'), $listEpisodes);
                 }
             }
         }
@@ -180,9 +179,9 @@ final class CatalogController
         return view('catalog.title', compact('title', 'categories', 'episodes', 'seasons', 'season', 'related', 'canWatchFilm', 'playableEpisodes'));
     }
 
-    private function playableEpisodes(Catalog $catalog, Collection $ids, bool $preview): Collection
+    private function playableEpisodes(Catalog $catalog, Collection $ids, bool $listWithoutVideo): Collection
     {
-        return ($preview ? $catalog->episodes()->whereIn('episodes.id', $ids)->pluck('episodes.id') : $ids)->flip();
+        return ($listWithoutVideo ? $catalog->episodes()->whereIn('episodes.id', $ids)->pluck('episodes.id') : $ids)->flip();
     }
 
     public function library(): View
@@ -207,7 +206,7 @@ final class CatalogController
 
     public function legacy(Request $request, string $id, Catalog $catalog): RedirectResponse
     {
-        $slug = $catalog->titles()->where('legacy_id', $id)->value('slug');
+        $slug = $catalog->visibleTitles()->where('legacy_id', $id)->value('slug');
 
         return is_string($slug) ? to_route('catalog.title', $slug) : to_route('catalog.home');
     }

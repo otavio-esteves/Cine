@@ -26,7 +26,13 @@ final class Catalog
 
     public function visibleTitles(): Builder
     {
-        return $this->titleQuery($this->previewEnabled());
+        $playableOrPreview = $this->titleQuery($this->previewEnabled())->select('titles.id');
+
+        return DB::table('titles')
+            ->whereNull('titles.withdrawn_at')
+            ->where(fn (Builder $query) => $query->whereIn('titles.id', $playableOrPreview)
+                ->orWhere(fn (Builder $listed) => $listed->where('titles.list_without_video', true)
+                    ->where('titles.published_at', '<=', now())));
     }
 
     public function withFilmVideo(Builder $titles): Builder

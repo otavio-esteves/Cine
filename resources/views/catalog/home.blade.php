@@ -9,7 +9,9 @@
             @foreach ($highlights as $index => $title)
                 <article class="hero-slide" data-slide="{{ $index }}" data-highlight-id="{{ $title->id }}" @if ($index > 0) hidden @endif>
                     <div class="hero-art" aria-hidden="true">
-                        <img src="{{ route('catalog.art', $title->active_art_id) }}" alt="" @if ($index === 0) fetchpriority="high" @else loading="lazy" @endif>
+                        @if ($title->active_art_id)
+                            <img src="{{ route('catalog.art', $title->active_art_id) }}" alt="" @if ($index === 0) fetchpriority="high" @else loading="lazy" @endif>
+                        @endif
                     </div>
                     <div class="hero-copy">
                         @php($canWatch = $playableFilms->has($title->id) && Route::has('watch.title'))

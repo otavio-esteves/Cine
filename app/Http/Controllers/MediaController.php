@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Catalog\Catalog;
+use App\Editorial\AvailableMedia;
 use App\Editorial\MediaRegistration;
 use App\Editorial\Publication;
 use App\Vod\VodGateway;
@@ -18,8 +19,12 @@ final class MediaController
 {
     public function art(string $version, Catalog $catalog): Response
     {
+        $cover = AvailableMedia::query('art')->selectRaw('1')
+            ->whereColumn('media_versions.id', 'titles.active_art_id')
+            ->whereColumn('media_versions.title_id', 'titles.id');
         $content = DB::table('art_contents')->where('version_id', $version)
-            ->whereExists($catalog->visibleTitles()->selectRaw('1')->whereColumn('titles.active_art_id', 'art_contents.version_id'))
+            ->whereExists($catalog->visibleTitles()->selectRaw('1')
+                ->whereColumn('titles.active_art_id', 'art_contents.version_id')->whereExists($cover))
             ->first(['mime_type', 'encoded']);
 
         return $this->coverResponse($content);

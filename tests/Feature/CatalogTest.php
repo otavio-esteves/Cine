@@ -161,6 +161,27 @@ it('mostra a imagem de cada episódio e identifica os episódios sem imagem', fu
         ->assertDontSee(route('catalog.art', AuditCatalogSeeder::ART), false);
 });
 
+it('lista fichas e episódios publicados no catálogo enquanto os vídeos estão pendentes', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    DB::table('titles')->whereIn('id', [AuditCatalogSeeder::FILM, AuditCatalogSeeder::SERIES])->update([
+        'list_without_video' => true, 'published_at' => now()->subSecond(), 'active_video_id' => null,
+    ]);
+    DB::table('titles')->where('id', AuditCatalogSeeder::FILM)->update(['active_art_id' => null]);
+    DB::table('episodes')->where('id', AuditCatalogSeeder::EPISODE)->update(['active_video_id' => null, 'published_at' => null]);
+
+    $this->get('/')->assertOk()->assertSee('Estação das Orquídeas')->assertDontSee('Assistir agora');
+    $this->get('/filmes')->assertOk()->assertSee('Estação das Orquídeas');
+    $this->get('/title/estacao-das-orquideas')->assertOk()->assertSee('Vídeo ainda indisponível.');
+    $this->get('/title/relogio-de-papel')->assertOk()->assertSee('O Primeiro Ponteiro')->assertDontSee('Assistir O Primeiro Ponteiro');
+    $this->get('/watch/estacao-das-orquideas')->assertNotFound();
+    $this->get('/watch/relogio-de-papel/episodes/'.AuditCatalogSeeder::EPISODE)->assertNotFound();
+
+    DB::table('titles')->where('id', AuditCatalogSeeder::FILM)->update(['withdrawn_at' => now()]);
+    DB::table('episodes')->where('id', AuditCatalogSeeder::EPISODE)->update(['withdrawn_at' => now()]);
+    $this->get('/title/estacao-das-orquideas')->assertNotFound();
+    $this->get('/title/relogio-de-papel')->assertOk()->assertDontSee('O Primeiro Ponteiro');
+});
+
 it('sugere títulos disponíveis por nome e gênero sem confundir destaques com resultados', function () {
     $this->seed(AuditCatalogSeeder::class);
 

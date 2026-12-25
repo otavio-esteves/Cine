@@ -5,7 +5,11 @@
 @section('content')
     <article class="title-page">
         <section class="title-stage" aria-labelledby="page-heading">
-            <div class="title-art" aria-hidden="true"><img src="{{ route('catalog.art', $title->active_art_id) }}" alt="" fetchpriority="high"></div>
+            <div class="title-art" aria-hidden="true">
+                @if ($title->active_art_id)
+                    <img src="{{ route('catalog.art', $title->active_art_id) }}" alt="" fetchpriority="high">
+                @endif
+            </div>
             <div class="title-inner">
                 <a class="btn title-back" href="{{ route('catalog.browse') }}" data-title-back><x-icon name="arrow" /> Voltar</a>
                 <div class="title-copy">
@@ -13,6 +17,9 @@
                     <h1 id="page-heading" tabindex="-1">{{ $title->name }}</h1>
                     @include('catalog.metadata', ['item' => $title, 'genres' => $categories, 'showImdb' => true])
                     @if ($title->synopsis !== '') <p class="summary">{{ $title->synopsis }}</p> @endif
+                    @if ($title->list_without_video && $title->type === 'film' && !$canWatchFilm)
+                        <p>Vídeo ainda indisponível.</p>
+                    @endif
                     <div class="actions">
                         @if ($canWatchFilm && Route::has('watch.title'))
                             <a class="btn primary" href="{{ route('watch.title', $title->slug) }}"><x-icon name="play" /> Assistir agora</a>
