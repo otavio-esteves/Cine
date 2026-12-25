@@ -3,27 +3,31 @@
 @section('account-heading', 'Segurança da conta')
 @section('account-content')
     @include('admin.errors')
-    @if ($user->usesEmailCode() || (\App\Identity\EmailCode::available() && !$user->hasConfirmedSecondFactor()))
+    @if ($user->requiresEmailCodeAtLogin() || (\App\Identity\EmailCode::available() && !$user->hasConfirmedSecondFactor()))
         <section class="account-card account-security" aria-labelledby="account-email-code-title">
             <span class="account-card-icon"><x-icon name="settings" /></span>
             <h2 id="account-email-code-title">Código por e-mail</h2>
-            @if ($user->usesEmailCode())
+            @if ($user->requiresEmailCodeAtLogin())
                 <p>Ativo. Nos próximos acessos, enviaremos um código para {{ $user->email }} depois de confirmar sua senha.</p>
             @else
+                @php($emailCodePending = session()->has('identity.email_code.enrollment'))
                 <p>Receba um código de 6 dígitos em {{ $user->email }} para confirmar o endereço.</p>
-                @if (session()->has('identity.email_code.enrollment'))
+                <form id="send-email-code" method="post" action="{{ route('identity.email-enroll') }}" @if ($emailCodePending) hidden @endif>
+                    @csrf
+                    @unless ($emailCodePending)
+                        <button type="submit" class="btn primary">Enviar código por e-mail</button>
+                    @endunless
+                </form>
+                @if ($emailCodePending)
                     <form method="post" action="{{ route('identity.email-confirm') }}" class="editor-form">
                         @csrf
                         <label>Código recebido por e-mail <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
-                        <button class="btn primary">Confirmar código</button>
+                        <div class="account-form-actions">
+                            <button type="submit" class="btn primary">Confirmar código</button>
+                            <button type="submit" class="btn" form="send-email-code">Reenviar código</button>
+                        </div>
                     </form>
                 @endif
-                <form method="post" action="{{ route('identity.email-enroll') }}" class="editor-form">
-                    @csrf
-                    <button class="btn {{ session()->has('identity.email_code.enrollment') ? '' : 'primary' }}">
-                        {{ session()->has('identity.email_code.enrollment') ? 'Reenviar código' : 'Enviar código por e-mail' }}
-                    </button>
-                </form>
             @endif
         </section>
     @endif

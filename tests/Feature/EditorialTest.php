@@ -263,8 +263,27 @@ it('descarta a confirmação pendente quando a versão da conta muda ou o prazo 
     $this->assertGuest();
 });
 
-it('libera o painel e o upload após confirmar o código por e-mail de uma conta editorial', function () {
+it('entra com senha por padrão e exige uma sessão verificada no painel editorial', function () {
     config(['cine.email_code_enabled' => true, 'mail.default' => 'smtp']);
+    Mail::fake();
+    $user = editorialUser(['editor'], false);
+    $user->forceFill(['email_code_confirmed_at' => now()])->save();
+    $credentials = ['email' => $user->email, 'password' => 'senha-sintetica-de-auditoria'];
+
+    $this->withSession(['identity.mfa' => [$user->id, $user->session_version]])
+        ->post('/login', $credentials)->assertRedirect('/conta')->assertSessionMissing('identity.mfa');
+    $this->assertAuthenticatedAs($user);
+    $this->get('/conta')->assertOk()->assertSee('Configurar segundo fator')->assertDontSee('Painel editorial');
+    $this->get('/admin')->assertRedirect('/admin/security');
+    $this->post('/conta/sessoes', ['current_password' => $credentials['password']])
+        ->assertRedirect('/conta/sessoes')->assertSessionMissing('identity.mfa');
+    $this->get('/admin')->assertRedirect('/admin/security');
+    $this->get('/admin/security')->assertOk()->assertSee('Ativar segundo fator')->assertDontSee('Enviar código por e-mail');
+    Mail::assertNothingSent();
+});
+
+it('libera o painel e o upload após confirmar o código por e-mail de uma conta editorial', function () {
+    config(['cine.email_code_enabled' => true, 'cine.email_code_login_required' => true, 'mail.default' => 'smtp']);
     Mail::fake();
     $this->seed(AuditCatalogSeeder::class);
     $title = AuditCatalogSeeder::FILM;
@@ -330,7 +349,7 @@ it('libera o painel e o upload após confirmar o código por e-mail de uma conta
 });
 
 it('mantém o painel fechado para conta sem papel editorial mesmo após confirmar o código por e-mail', function () {
-    config(['cine.email_code_enabled' => true, 'mail.default' => 'smtp']);
+    config(['cine.email_code_enabled' => true, 'cine.email_code_login_required' => true, 'mail.default' => 'smtp']);
     Mail::fake();
     $user = editorialUser([], false);
     $user->forceFill(['email_code_confirmed_at' => now()])->save();
@@ -343,7 +362,7 @@ it('mantém o painel fechado para conta sem papel editorial mesmo após confirma
 });
 
 it('expira o código de e-mail e vincula a confirmação à sessão e à versão da conta', function () {
-    config(['cine.email_code_enabled' => true, 'mail.default' => 'smtp']);
+    config(['cine.email_code_enabled' => true, 'cine.email_code_login_required' => true, 'mail.default' => 'smtp']);
     Mail::fake();
     $user = editorialUser(['editor'], false);
     $user->forceFill(['email_code_confirmed_at' => now()])->save();

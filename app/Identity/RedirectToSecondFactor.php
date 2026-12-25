@@ -10,7 +10,7 @@ final class RedirectToSecondFactor extends RedirectIfTwoFactorAuthenticatable
     public function handle($request, $next)
     {
         $user = $this->validateCredentials($request);
-        $request->session()->forget(['login.id', 'login.remember', 'identity.totp', 'identity.email_login', 'identity.email_code']);
+        $request->session()->forget(['login.id', 'login.remember', 'identity.totp', 'identity.email_login', 'identity.email_code', 'identity.mfa']);
 
         if ($user instanceof User && $user->hasEnabledTwoFactorAuthentication()) {
             $request->session()->regenerate(true);
@@ -20,7 +20,7 @@ final class RedirectToSecondFactor extends RedirectIfTwoFactorAuthenticatable
 
             return $this->twoFactorChallengeResponse($request, $user);
         }
-        if ($user instanceof User && $user->usesEmailCode()) {
+        if ($user instanceof User && $user->requiresEmailCodeAtLogin()) {
             $request->session()->regenerate(true);
             app(EmailCode::class)->send($request, $user, EmailCode::LOGIN);
             $request->session()->put('identity.email_login', ['id' => $user->id, 'remember' => $request->boolean('remember')]);

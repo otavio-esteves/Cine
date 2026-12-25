@@ -8,6 +8,7 @@ return [
     'audit_password' => env('CINE_AUDIT_PASSWORD'),
     'restore_mode' => env('CINE_RESTORE_MODE', false),
     'email_code_enabled' => env('CINE_EMAIL_CODE_ENABLED', false),
+    'email_code_login_required' => env('CINE_EMAIL_CODE_LOGIN_REQUIRED', false),
     'vod_enabled' => env('CINE_VOD_ENABLED', false),
     'vod_key' => env('CINE_VOD_KEY'),
     'vod_event_key' => env('CINE_VOD_EVENT_KEY'),

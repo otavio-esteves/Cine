@@ -184,10 +184,12 @@ final class AccountController
     {
         Auth::setUser($user);
         $session = $request->session();
+        $verified = $user->hasConfirmedSecondFactor()
+            && $session->get('identity.mfa') === [$user->id, $session->get('identity.version')];
         $session->regenerate(true);
         $session->forget(['identity.pending_email', 'identity.email_code.'.EmailCode::CHANGE]);
         $session->put('identity.version', $user->session_version);
-        if ($user->hasConfirmedSecondFactor()) {
+        if ($verified) {
             $session->put('identity.mfa', [$user->id, $user->session_version]);
         } else {
             $session->forget('identity.mfa');

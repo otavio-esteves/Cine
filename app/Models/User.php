@@ -59,6 +59,16 @@ final class User extends Authenticatable
         return $this->email_code_confirmed_at !== null && ! $this->hasEnabledTwoFactorAuthentication();
     }
 
+    public function requiresEmailCodeAtLogin(): bool
+    {
+        return config('cine.email_code_login_required') && $this->usesEmailCode();
+    }
+
+    public function requiresSecondFactorAtLogin(): bool
+    {
+        return $this->hasEnabledTwoFactorAuthentication() || $this->requiresEmailCodeAtLogin();
+    }
+
     public function hasConfirmedSecondFactor(): bool
     {
         return $this->hasEnabledTwoFactorAuthentication() || $this->email_code_confirmed_at !== null;

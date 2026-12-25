@@ -30,7 +30,7 @@
             <a href="{{ route('account.sessions') }}" @if (request()->routeIs('account.sessions')) aria-current="page" @endif>
                 <x-icon name="lock" /> Sessões
             </a>
-            @if ($user->hasConfirmedSecondFactor() && $user->roles !== [])
+            @if ($user->hasVerifiedSecondFactorSession(request()->session()) && $user->roles !== [])
                 <a href="{{ route('admin.index') }}"><x-icon name="film" /> Painel editorial</a>
             @endif
             <form method="post" action="{{ route('logout') }}">

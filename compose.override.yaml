@@ -30,6 +30,7 @@ services:
   app:
     environment:
       <<: *local-application
+      CINE_TRUSTED_PROXIES: ${CINE_TRUSTED_PROXIES:-}
       CINE_CATALOG_PREVIEW: ${CINE_CATALOG_PREVIEW:-false}
       CINE_CATALOG_PREVIEW_HOST: ${CINE_CATALOG_PREVIEW_HOST:-}
       CINE_IMDB_RATINGS: ${CINE_IMDB_RATINGS:-false}
@@ -57,6 +58,7 @@ services:
       POSTGRES_USER: ${DB_USERNAME:-cine}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-}
     volumes: [db:/var/lib/postgresql]
+    restart: unless-stopped
     networks: [data]
     mem_limit: 512m
     healthcheck: &postgres-health
@@ -68,6 +70,7 @@ services:
     image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     command: [redis-server, --appendonly, "yes", --maxmemory, 96mb, --maxmemory-policy, noeviction]
     volumes: [redis:/data]
+    restart: unless-stopped
     networks: [data]
     mem_limit: 192m
     healthcheck:

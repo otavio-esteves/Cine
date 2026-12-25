@@ -21,7 +21,7 @@ final class EmailCode
 
     public static function available(): bool
     {
-        return config('cine.email_code_enabled') && self::smtpAvailable();
+        return config('cine.email_code_login_required') && config('cine.email_code_enabled') && self::smtpAvailable();
     }
 
     public static function smtpAvailable(): bool
