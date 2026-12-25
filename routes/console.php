@@ -4,6 +4,7 @@ use App\Catalog\Catalog;
 use App\Editorial\Audit;
 use App\Editorial\LegacyImport;
 use App\Editorial\TmdbClient;
+use App\Editorial\TmdbEpisodeStills;
 use App\Editorial\TmdbImport;
 use App\Models\User;
 use App\Operations\RestoreDecisions;
@@ -226,3 +227,28 @@ Artisan::command('cine:import-tmdb {--films=100} {--series=100} {--curated} {--a
 
     return $report['film'] === $films && $report['series'] === $series ? 0 : 1;
 })->purpose('Cadastrar obras populares do TMDB como rascunhos prontos para envio de vídeo');
+
+Artisan::command('cine:backfill-episode-stills {--slug=*}', function () {
+    $token = stream_isatty(STDIN) ? '' : trim((string) stream_get_contents(STDIN, 4096));
+    if (! preg_match('/\A[a-zA-Z0-9_.-]{20,4096}\z/', $token)) {
+        $this->error('Forneça o API Read Access Token do TMDB pela entrada padrão.');
+
+        return 1;
+    }
+
+    try {
+        $updated = app(TmdbEpisodeStills::class)->backfill(new TmdbClient($token), $this->option('slug'), function (int $count): void {
+            if ($count % 10 === 0) {
+                $this->info("Séries consultadas: {$count}");
+            }
+        });
+    } catch (RuntimeException $error) {
+        $this->error($error->getMessage());
+
+        return 1;
+    }
+
+    $this->info("Miniaturas atualizadas: {$updated}");
+
+    return 0;
+})->purpose('Preencher as miniaturas dos episódios já importados do TMDB');

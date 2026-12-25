@@ -107,6 +107,12 @@ docker compose run --rm --no-deps -T app php artisan cine:import-tmdb --films=10
 
 O comando usa a ordem de popularidade do TMDB, busca as fichas em `pt-BR` e anexa a capa. As temporadas regulares ficam prontas para receber os vídeos de cada episódio. As obras e os episódios ficam em rascunho até o envio e a publicação pelo painel. Omitir `--apply` simula a seleção. Repetir a execução após uma interrupção preserva as fichas já cadastradas.
 
+A importação guarda o caminho da imagem de cada episódio quando ele existe no TMDB. Para preencher as miniaturas das séries já cadastradas, execute o comando abaixo após a migração. Use `--slug=nome-da-serie` para atualizar uma série específica.
+
+~~~bash
+docker compose run --rm --no-deps -T app php artisan cine:backfill-episode-stills < .local/tmdb-token
+~~~
+
 Use `--curated` para trazer a quantidade indicada de obras novas com nota mínima de 7,5 no TMDB, em ordem de popularidade. A seleção exige pelo menos 1.500 votos por filme e 750 por série.
 
 Os créditos aparecem em **Fontes e licenças**. O uso comercial depende do licenciamento do TMDB. Os termos do serviço limitam a seis meses o armazenamento em cache dos dados obtidos pela API. Consulte os [termos de uso da API](https://www.themoviedb.org/api-terms-of-use).

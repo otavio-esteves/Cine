@@ -146,35 +146,32 @@ final class TmdbImport
         throw new RuntimeException("Os slugs para {$legacy} já estão em uso.");
     }
 
-    /** @return array<int, array<int, array{name: string, synopsis: string, duration_seconds: ?int}>> */
+    /** @return array<int, array<int, array{name: string, synopsis: string, duration_seconds: ?int, tmdb_still_path: ?string}>> */
     private function seasons(TmdbClient $client, int $id, array $listing, string $today): array
     {
-        $paths = [];
+        $numbers = [];
         foreach ($listing as $season) {
             $number = (int) ($season['season_number'] ?? 0);
             if ($number < 1 || $number > 999 || ($season['episode_count'] ?? 0) < 1
                 || (! empty($season['air_date']) && ! $this->aired($season['air_date'], $today))) {
                 continue;
             }
-            $paths[$number] = "season/{$number}";
+            $numbers[$number] = $number;
         }
 
         $seasons = [];
-        foreach (array_chunk($paths, 8, preserve_keys: true) as $batch) {
-            $details = count($batch) > 1 ? $client->get("tv/{$id}", ['append_to_response' => implode(',', $batch)]) : [];
-            foreach ($batch as $number => $path) {
-                $episodes = $details[$path]['episodes'] ?? $client->get("tv/{$id}/{$path}")['episodes'] ?? [];
-                foreach ($episodes as $episode) {
-                    $index = (int) ($episode['episode_number'] ?? 0);
-                    if ($index < 1 || $index > 32767 || (! empty($episode['air_date']) && ! $this->aired($episode['air_date'], $today))) {
-                        continue;
-                    }
-                    $seasons[$number][$index] = [
-                        'name' => $this->text($episode['name'] ?? '', 255) ?: "Episódio {$index}",
-                        'synopsis' => $this->text($episode['overview'] ?? '', 4000),
-                        'duration_seconds' => $this->duration($episode['runtime'] ?? null),
-                    ];
+        foreach ($client->seasonEpisodes($id, array_values($numbers)) as $number => $episodes) {
+            foreach ($episodes as $episode) {
+                $index = (int) ($episode['episode_number'] ?? 0);
+                if ($index < 1 || $index > 32767 || (! empty($episode['air_date']) && ! $this->aired($episode['air_date'], $today))) {
+                    continue;
                 }
+                $seasons[$number][$index] = [
+                    'name' => $this->text($episode['name'] ?? '', 255) ?: "Episódio {$index}",
+                    'synopsis' => $this->text($episode['overview'] ?? '', 4000),
+                    'duration_seconds' => $this->duration($episode['runtime'] ?? null),
+                    'tmdb_still_path' => TmdbEpisodeStills::path($episode['still_path'] ?? null),
+                ];
             }
         }
 

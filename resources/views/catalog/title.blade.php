@@ -53,7 +53,7 @@
                         <p class="catalog-page-status" role="status" data-page-status hidden></p>
                         <nav class="episodes-pages actions" aria-label="Paginação dos episódios" data-page-fallback>
                             @if ($episodes->previousPageUrl()) <a class="btn" href="{{ $episodes->previousPageUrl() }}"><x-icon name="left" /> Anteriores</a> @endif
-                            <span>{{ $episodes->firstItem() }}–{{ $episodes->lastItem() }} de {{ $episodes->total() }} episódios</span>
+                            <span data-episode-total="{{ $episodes->total() }}">{{ $episodes->firstItem() }}–{{ $episodes->lastItem() }} de {{ $episodes->total() }} episódios</span>
                             @if ($episodes->nextPageUrl()) <a class="btn" href="{{ $episodes->nextPageUrl() }}" data-next-page>Próximos <x-icon name="right" /></a> @endif
                         </nav>
                     @endif

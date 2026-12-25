@@ -120,6 +120,13 @@ it('mostra metadados do TMDB nos endereços de teste sem liberar reprodução', 
     $this->get('https://tunnel.example.test/art/'.AuditCatalogSeeder::ART)->assertOk()->assertHeader('Content-Type', 'image/png');
     $this->get('https://tunnel.example.test/watch/estacao-das-orquideas')->assertNotFound();
 
+    DB::table('titles')->where('id', AuditCatalogSeeder::SERIES)->update(['published_at' => null]);
+    $this->get('/title/relogio-de-papel')->assertOk()->assertSee('O Primeiro Ponteiro')
+        ->assertDontSee('Assistir O Primeiro Ponteiro');
+    $this->get('/title/relogio-de-papel?temporada=1&pagina=1', ['X-Requested-With' => 'XMLHttpRequest'])
+        ->assertOk()->assertSee('O Primeiro Ponteiro')->assertDontSee('Assistir O Primeiro Ponteiro');
+    $this->get('/watch/relogio-de-papel/episodes/'.AuditCatalogSeeder::EPISODE)->assertNotFound();
+
     DB::table('titles')->where('id', AuditCatalogSeeder::FILM)->update(['withdrawn_at' => now()]);
     $this->get('/title/estacao-das-orquideas')->assertNotFound();
 });
@@ -132,6 +139,26 @@ it('busca sem acentos, filtra e mantém texto editorial literal sob CSP', functi
         ->assertSee('Autor &lt;Exemplo&gt;', false)->assertDontSee('javascript:invalid', false)
         ->assertHeader('Cache-Control', 'no-store, private');
     expect($this->get('/')->headers->get('Content-Security-Policy'))->not->toContain('unsafe-eval');
+});
+
+it('mostra a imagem de cada episódio e identifica os episódios sem imagem', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    DB::table('titles')->where('id', AuditCatalogSeeder::SERIES)->update(['legacy_id' => 'tmdb-tv-1']);
+    DB::table('episodes')->where('id', AuditCatalogSeeder::EPISODE)->update(['tmdb_still_path' => '/primeiro.jpg']);
+    $season = DB::table('seasons')->where('title_id', AuditCatalogSeeder::SERIES)->value('id');
+    DB::table('episodes')->insert([
+        ['id' => Str::uuid()->toString(), 'season_id' => $season, 'number' => 2, 'name' => 'Segundo', 'tmdb_still_path' => '/segundo.jpg'],
+        ['id' => Str::uuid()->toString(), 'season_id' => $season, 'number' => 3, 'name' => 'Terceiro', 'tmdb_still_path' => null],
+    ]);
+
+    config(['cine.catalog_preview' => true]);
+    $url = 'https://image.tmdb.org/t/p/w300/';
+    $page = $this->get('/title/relogio-de-papel')->assertOk();
+    expect($page->headers->get('Content-Security-Policy'))->toContain("img-src 'self' {$url};");
+    $this->get('/title/relogio-de-papel?temporada=1&pagina=1', ['X-Requested-With' => 'XMLHttpRequest'])
+        ->assertOk()
+        ->assertSeeInOrder(['O Primeiro Ponteiro', $url.'primeiro.jpg', 'Segundo', $url.'segundo.jpg', 'Terceiro', 'Episódio 3'])
+        ->assertDontSee(route('catalog.art', AuditCatalogSeeder::ART), false);
 });
 
 it('sugere títulos disponíveis por nome e gênero sem confundir destaques com resultados', function () {
@@ -189,19 +216,20 @@ it('exibe os episódios iniciais da temporada selecionada e pagina só as tempor
 
         return $episode;
     };
-    foreach (range(2, 5) as $number) {
+    foreach (range(2, 13) as $number) {
         $addEpisode($firstSeason, $number, "Episódio da primeira temporada $number");
     }
     $secondEpisode = $addEpisode($secondSeason, 1, 'Abertura da segunda temporada');
     $addEpisode($unavailableSeason, 1, 'Temporada indisponível');
 
     $url = '/title/relogio-de-papel';
-    $this->get($url)->assertOk()->assertSee('O Primeiro Ponteiro')->assertSee('Episódio da primeira temporada 4')
-        ->assertSee('Temporada 2')->assertSee('Próximos')->assertDontSee('Episódio da primeira temporada 5')
+    $this->get($url)->assertOk()->assertSee('O Primeiro Ponteiro')->assertSee('Episódio da primeira temporada 10')
+        ->assertSee('1–12 de 13 episódios')->assertSee('Temporada 2')->assertSee('Próximos')
+        ->assertDontSee('Episódio da primeira temporada 13')
         ->assertDontSee('Abertura da segunda temporada')->assertDontSee('Temporada 3');
-    $this->get($url.'?temporada=1&pagina=2')->assertOk()->assertSee('Episódio da primeira temporada 5')->assertDontSee('O Primeiro Ponteiro');
+    $this->get($url.'?temporada=1&pagina=2')->assertOk()->assertSee('Episódio da primeira temporada 13')->assertDontSee('O Primeiro Ponteiro');
     $this->get($url.'?temporada=1&pagina=2', ['X-Requested-With' => 'XMLHttpRequest'])->assertOk()
-        ->assertSee('data-page-index="2"', false)->assertSee('Episódio da primeira temporada 5')
+        ->assertSee('data-page-index="2"', false)->assertSee('Episódio da primeira temporada 13')
         ->assertDontSee('O Primeiro Ponteiro')->assertDontSee('Abertura da segunda temporada')->assertDontSee('<main', false);
     $this->get($url.'?temporada=2')->assertOk()->assertSee('Abertura da segunda temporada')->assertDontSee('O Primeiro Ponteiro');
     $this->get($url.'?temporada=3')->assertOk()->assertSee('O Primeiro Ponteiro')->assertDontSee('Temporada indisponível');

@@ -4,6 +4,13 @@ import { initLibrary, playbackDefaults, readLocal, writeLocal } from './library.
 
 const { document, location, history, matchMedia } = globalThis;
 
+document.addEventListener('error', ({ target }) => {
+    if (target instanceof globalThis.HTMLImageElement && target.hasAttribute('data-episode-still')) target.hidden = true;
+}, true);
+for (const still of document.querySelectorAll('[data-episode-still]')) {
+    if (still.complete && !still.naturalWidth) still.hidden = true;
+}
+
 function initCatalogIntro() {
     const template = document.querySelector('template[data-catalog-intro]');
     if (!template) return;

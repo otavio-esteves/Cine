@@ -4,7 +4,9 @@ export function initCatalogPagination(document, initialize, recycle) {
 
     const status = document.querySelector('[data-page-status]');
     const fallback = document.querySelector('[data-page-fallback]');
+    if (!status || !fallback) return null;
     const nextLink = fallback.querySelector('[data-next-page]');
+    const episodeRange = fallback.querySelector('[data-episode-total]');
     const seen = new Set(Array.from(list.children, item => item.dataset.id));
     let next = list.dataset.pageNext;
     let page = Number(list.dataset.pageIndex);
@@ -50,6 +52,12 @@ export function initCatalogPagination(document, initialize, recycle) {
         if (!restoring && list.hasAttribute('data-home-timeline')) recycle(list);
         next = incoming.dataset.pageNext;
         if (next && nextLink) nextLink.href = next;
+        if (episodeRange) {
+            const first = list.start;
+            const last = first + list.children.length - 1;
+            episodeRange.textContent = `${first}–${last} de ${episodeRange.dataset.episodeTotal} episódios`;
+            if (nextLink) nextLink.hidden = !next;
+        }
     }
 
     function load() {
@@ -77,7 +85,15 @@ export function initCatalogPagination(document, initialize, recycle) {
         return pending;
     }
 
-    fallback.hidden = true;
+    if (episodeRange) {
+        nextLink?.addEventListener('click', event => {
+            if (!next || pending || failed || paused || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            void load();
+        });
+    } else {
+        fallback.hidden = true;
+    }
     status.hidden = false;
     globalThis.addEventListener('pagehide', () => {
         paused = true;

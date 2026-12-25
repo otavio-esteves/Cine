@@ -12,7 +12,10 @@
                 @endif
             </h3>
             <div class="episode-art" aria-hidden="true">
-                <img src="{{ route('catalog.art', $title->active_art_id) }}" alt="" loading="lazy" decoding="async">
+                <span>Episódio {{ $episode->number }}</span>
+                @if ($still = \App\Editorial\TmdbEpisodeStills::path($episode->tmdb_still_path))
+                    <img src="{{ \App\Editorial\TmdbEpisodeStills::IMAGE_BASE.$still }}" alt="" loading="lazy" decoding="async" data-episode-still>
+                @endif
             </div>
         </li>
     @endforeach

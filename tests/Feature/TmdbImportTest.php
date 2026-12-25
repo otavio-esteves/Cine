@@ -2,6 +2,7 @@
 
 use App\Editorial\Publication;
 use App\Editorial\TmdbClient;
+use App\Editorial\TmdbEpisodeStills;
 use App\Editorial\TmdbImport;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\Request;
@@ -31,7 +32,7 @@ it('prepara as capas e os episódios do TMDB sem duplicar ou publicar obras', fu
         'https://api.themoviedb.org/3/movie/8*' => Http::response(['overview' => 'Uma nova sinopse.', 'runtime' => 105]),
         'https://api.themoviedb.org/3/tv/popular*' => Http::response(['results' => [$series]]),
         'https://api.themoviedb.org/3/tv/7/season/1*' => Http::response(['episodes' => [
-            ['episode_number' => 1, 'name' => 'A chegada', 'air_date' => '2025-01-01'],
+            ['episode_number' => 1, 'name' => 'A chegada', 'air_date' => '2025-01-01', 'still_path' => '/chegada.jpg'],
             ['episode_number' => 2, 'name' => 'A partida', 'air_date' => '2099-01-01'],
         ]]),
         'https://api.themoviedb.org/3/tv/7?append_to_response=*' => Http::response([
@@ -76,8 +77,15 @@ it('prepara as capas e os episódios do TMDB sem duplicar ou publicar obras', fu
     $episode = DB::table('episodes')->where('season_id', $season->id)->sole();
     expect($season->published_at)->not->toBeNull()
         ->and($episode->name)->toBe('A chegada')
+        ->and($episode->tmdb_still_path)->toBe('/chegada.jpg')
         ->and($episode->published_at)->toBeNull()
         ->and($episode->active_video_id)->toBeNull();
+
+    DB::table('episodes')->where('id', $episode->id)->update(['tmdb_still_path' => null]);
+    expect(app(TmdbEpisodeStills::class)->backfill($client, [$show->slug], $progress))->toBe(1)
+        ->and(app(TmdbEpisodeStills::class)->backfill($client, [$show->slug], $progress))->toBe(0);
+    expect(DB::table('episodes')->where('id', $episode->id)->value('tmdb_still_path'))->toBe('/chegada.jpg');
+    expect(TmdbEpisodeStills::path('//example.invalid/chegada.jpg'))->toBeNull();
 
     $this->get('/title/'.$movie->slug)->assertNotFound();
     $this->get('/title/'.$show->slug)->assertNotFound();

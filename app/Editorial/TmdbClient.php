@@ -16,11 +16,14 @@ final class TmdbClient
     public function __construct(private readonly string $token) {}
 
     /** @return array<string, mixed> */
-    public function get(string $path, array $query = []): array
+    public function get(string $path, array $query = [], bool $allowMissing = false): array
     {
         $response = $this->request()->acceptJson()->withToken($this->token)
             ->get('https://api.themoviedb.org/3/'.$path, $query + ['language' => 'pt-BR']);
 
+        if ($allowMissing && $response->notFound()) {
+            return [];
+        }
         if (! $response->successful()) {
             throw new RuntimeException(match ($response->status()) {
                 401, 403 => 'O TMDB recusou o token de leitura.',
@@ -34,6 +37,21 @@ final class TmdbClient
         }
 
         return $data;
+    }
+
+    /** @param list<int> $numbers */
+    public function seasonEpisodes(int $series, array $numbers, bool $allowMissing = false): iterable
+    {
+        foreach (array_chunk($numbers, 8) as $batch) {
+            $paths = array_map(static fn (int $number): string => "season/{$number}", $batch);
+            $details = count($paths) > 1
+                ? $this->get("tv/{$series}", ['append_to_response' => implode(',', $paths)], $allowMissing)
+                : [];
+            foreach ($batch as $index => $number) {
+                $path = $paths[$index];
+                yield $number => $details[$path]['episodes'] ?? $this->get("tv/{$series}/{$path}", allowMissing: $allowMissing)['episodes'] ?? [];
+            }
+        }
     }
 
     public function cover(mixed $poster, mixed $backdrop): ?UploadedFile

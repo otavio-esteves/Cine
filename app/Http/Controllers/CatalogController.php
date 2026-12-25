@@ -129,22 +129,26 @@ final class CatalogController
             ->select('titles.*')->selectRaw(Catalog::FILM_DURATION.' as playback_duration_seconds')->first();
         abort_if($title === null, 404);
         $title->duration_seconds = $title->playback_duration_seconds;
+        $preview = $catalog->previewEnabled();
+        $canWatchTitle = ! $preview || $catalog->titles()->where('titles.id', $title->id)->exists();
         $seasons = collect();
         $season = null;
         $episodes = null;
         $playableEpisodes = collect();
         if ($title->type === 'series') {
-            $previewEpisodes = $catalog->previewEnabled() && str_starts_with((string) $title->legacy_id, 'tmdb-tv-');
+            $previewEpisodes = $preview && str_starts_with((string) $title->legacy_id, 'tmdb-tv-');
             $eligible = $catalog->episodes($previewEpisodes)->where('seasons.title_id', $title->id);
-            $perPage = 4;
-            $episodeColumns = ['episodes.id', 'episodes.number', 'episodes.name'];
+            $perPage = 12;
+            $episodeColumns = ['episodes.id', 'episodes.number', 'episodes.name', 'episodes.tmdb_still_path'];
             $number = $request->integer('temporada');
             if ($request->ajax()) {
                 $page = max(1, min(10000, $request->integer('pagina', 1)));
                 $episodes = $eligible->where('seasons.number', $number)->orderBy('episodes.number')->orderBy('episodes.id')
                     ->simplePaginate($perPage, $episodeColumns, 'pagina', $page)
                     ->appends(['temporada' => $number])->fragment('episodes-title');
-                $playableEpisodes = $this->playableEpisodes($catalog, collect($episodes->items())->pluck('id'), $previewEpisodes);
+                if ($canWatchTitle) {
+                    $playableEpisodes = $this->playableEpisodes($catalog, collect($episodes->items())->pluck('id'), $previewEpisodes);
+                }
 
                 return view('catalog.episode-items', compact('title', 'episodes', 'playableEpisodes'));
             }
@@ -158,11 +162,13 @@ final class CatalogController
                 $episodes = $eligible->where('seasons.number', $season->number)->orderBy('episodes.number')->orderBy('episodes.id')
                     ->paginate($perPage, $episodeColumns, 'pagina', $page, $total)
                     ->appends(['temporada' => $season->number])->fragment('episodes-title');
-                $playableEpisodes = $this->playableEpisodes($catalog, collect($episodes->items())->pluck('id'), $previewEpisodes);
+                if ($canWatchTitle) {
+                    $playableEpisodes = $this->playableEpisodes($catalog, collect($episodes->items())->pluck('id'), $previewEpisodes);
+                }
             }
         }
 
-        $canWatchFilm = $title->type === 'film' && $catalog->titles()->where('titles.id', $title->id)->exists();
+        $canWatchFilm = $title->type === 'film' && $canWatchTitle;
         $categories = DB::table('categories')->join('category_title', 'categories.id', '=', 'category_title.category_id')
             ->where('category_title.title_id', $title->id)->orderBy('categories.name')->get(['categories.slug', 'categories.name']);
         $related = $this->featuredOrder($catalog->visibleTitles())->where('titles.id', '!=', $title->id)
