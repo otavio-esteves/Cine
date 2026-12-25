@@ -42,18 +42,34 @@
                 @endisset
             </div>
             <button class="icon player-captions" type="button" data-player-captions aria-label="Legendas" aria-pressed="false" aria-keyshortcuts="C" hidden><x-icon name="captions" /></button>
+            @unless (isset($channel))
+                <div class="player-skip" role="group" aria-label="Avanço e retrocesso">
+                    <button class="icon" type="button" data-seek-offset="-10" aria-label="Voltar 10 segundos" title="Voltar 10 segundos" disabled>−10</button>
+                    <button class="icon" type="button" data-seek-offset="10" aria-label="Avançar 10 segundos" title="Avançar 10 segundos" disabled>+10</button>
+                </div>
+            @endunless
             <details class="player-settings">
                 <summary class="icon" aria-label="Opções de reprodução"><x-icon name="settings" /></summary>
                 <div class="player-settings-panel">
                     <small data-player-audio hidden></small>
                     @unless (isset($channel))
                         <label>Velocidade <select data-player-rate><option value="0.75">0,75×</option><option value="1" selected>Normal</option><option value="1.25">1,25×</option><option value="1.5">1,5×</option><option value="2">2×</option></select></label>
-                        <div class="actions"><button class="btn" type="button" data-seek-offset="-10">Voltar 10 s</button><button class="btn" type="button" data-seek-offset="10">Avançar 10 s</button></div>
                     @endunless
                     <label hidden data-quality-label>Qualidade <select data-quality><option value="-1">Automática</option></select></label>
                 </div>
             </details>
             <button class="icon" type="button" data-player-fullscreen aria-label="Tela cheia" aria-keyshortcuts="F"><x-icon name="fullscreen" /></button>
         </div>
+        @isset($nextEpisode)
+            <section class="player-next" aria-labelledby="next-episode-title" data-player-next hidden>
+                <p class="player-next-meta">A seguir · T{{ $nextEpisode->season_number }} E{{ $nextEpisode->number }}</p>
+                <h2 id="next-episode-title">{{ $nextEpisode->name }}</h2>
+                <p class="player-next-countdown" role="timer" data-next-countdown></p>
+                <div class="player-next-actions">
+                    <button class="btn" type="button" data-next-cancel>Cancelar</button>
+                    <a class="btn primary" href="{{ route('watch.episode', ['slug' => $title->slug, 'episode' => $nextEpisode->id]) }}" data-next-play><x-icon name="play" /> Próximo episódio</a>
+                </div>
+            </section>
+        @endisset
     </main>
 @endsection

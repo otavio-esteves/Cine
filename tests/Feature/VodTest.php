@@ -10,6 +10,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 
 uses(DatabaseTransactions::class);
 
@@ -43,23 +44,89 @@ it('verifica filme, temporada e episódio em uma consulta e dispensa sessão no 
     $this->get($path, $headers)->assertNotFound();
 });
 
-it('transmite apenas filmes publicados e encontra a mesma posição ao sintonizar o Cinne TV', function () {
+it('alterna filmes e episódios publicados e inclui novas publicações no Cinne TV', function () {
     $this->seed(AuditCatalogSeeder::class);
     $this->travelTo(now()->setTimestamp(1_800_000_005));
+    $film = 'Estação das Orquídeas';
+    $episode = 'Relógio de Papel · T1:E1 · O Primeiro Ponteiro';
 
     $this->get('/')->assertOk()->assertSee('Cinne TV');
-    $this->get('/tv')->assertOk()->assertSee('Ao vivo')->assertSee('Estação das Orquídeas')
+    $this->get('/tv')->assertOk()->assertSee('Ao vivo')->assertSee($film)
         ->assertSee('data-tv-position="5"', false)->assertDontSee('data-player-seek', false);
     $this->getJson('/tv')->assertOk()->assertHeader('Cache-Control', 'no-store, private')
         ->assertJsonPath('position', 5)->assertJsonPath('remaining', 25)
-        ->assertJsonPath('name', 'Estação das Orquídeas')->assertJsonPath('upNext', 'Estação das Orquídeas');
+        ->assertJsonPath('name', $film)->assertJsonPath('upNext', $episode);
     $this->travel(26)->seconds();
-    $this->getJson('/tv')->assertOk()->assertJsonPath('position', 1)->assertJsonPath('remaining', 29);
+    $authorize = route('playback.authorize', AuditCatalogSeeder::EPISODE_VIDEO);
+    $this->getJson('/tv')->assertOk()->assertJsonPath('position', 1)->assertJsonPath('remaining', 29)
+        ->assertJsonPath('name', $episode)->assertJsonPath('upNext', $film)->assertJsonPath('authorize', $authorize)
+        ->assertJsonPath('poster', route('catalog.art', AuditCatalogSeeder::SERIES_ART));
+    $this->get('/tv')->assertOk()->assertSee($episode)->assertSee('data-authorize="'.$authorize.'"', false);
+    $this->postJson($authorize)->assertOk()->assertJsonPath('versionId', AuditCatalogSeeder::EPISODE_VIDEO);
     $this->get('/watch/estacao-das-orquideas')->assertOk()->assertSee('data-player-seek', false);
 
+    $season = DB::table('episodes')->where('id', AuditCatalogSeeder::EPISODE)->value('season_id');
+    $nextId = (string) Str::uuid();
+    $nextVideo = (string) Str::uuid();
+    $nextEpisode = 'Relógio de Papel · T1:E2 · O Segundo Ponteiro';
+    DB::table('episodes')->insert([
+        'id' => $nextId, 'season_id' => $season, 'number' => 2, 'name' => 'O Segundo Ponteiro', 'duration_seconds' => 50,
+    ]);
+    DB::table('media_versions')->insert([
+        'id' => $nextVideo, 'episode_id' => $nextId, 'kind' => 'video', 'provider' => 'local',
+        'state' => 'ready', 'source_ref' => 'episodio-2.mp4', 'duration_seconds' => 10,
+    ]);
+    DB::table('episodes')->where('id', $nextId)->update(['active_video_id' => $nextVideo]);
+    $this->getJson('/tv')->assertOk()->assertJsonPath('upNext', $film);
+
+    DB::table('episodes')->where('id', $nextId)->update(['published_at' => now()]);
+    $cycle = intdiv(1_800_000_100, 70) * 70;
+    $this->travelTo(now()->setTimestamp($cycle + 31));
+    $this->getJson('/tv')->assertOk()->assertJsonPath('name', $episode)->assertJsonPath('upNext', $nextEpisode);
+    $this->travel(29)->seconds();
+    $this->getJson('/tv')->assertOk()->assertJsonPath('name', $nextEpisode)->assertJsonPath('remaining', 10)
+        ->assertJsonPath('upNext', $film)->assertJsonPath('authorize', route('playback.authorize', $nextVideo));
+
     DB::table('titles')->where('id', AuditCatalogSeeder::FILM)->update(['withdrawn_at' => now()]);
+    $this->travelTo(now()->setTimestamp(1_800_000_200));
+    $this->getJson('/tv')->assertOk()->assertJsonPath('name', $episode);
+    DB::table('seasons')->where('id', $season)->update(['withdrawn_at' => now()]);
     $this->get('/tv')->assertOk()->assertSee('A programação está indisponível');
     $this->getJson('/tv')->assertNotFound();
+});
+
+it('oferece o próximo episódio disponível em ordem e atravessa temporadas', function () {
+    $this->seed(AuditCatalogSeeder::class);
+    $firstSeason = DB::table('episodes')->where('id', AuditCatalogSeeder::EPISODE)->value('season_id');
+    $secondSeason = DB::table('seasons')->insertGetId([
+        'title_id' => AuditCatalogSeeder::SERIES, 'number' => 2, 'published_at' => now(),
+    ]);
+    $episodes = [];
+    foreach ([
+        [$firstSeason, 2, 'Episódio ainda inédito', null, 'ready'],
+        [$firstSeason, 3, 'Vídeo em processamento', now(), 'uploading'],
+        [$firstSeason, 4, 'Último da temporada', now(), 'ready'],
+        [$secondSeason, 1, 'Estreia da segunda temporada', now(), 'ready'],
+    ] as [$season, $number, $name, $published, $state]) {
+        $id = (string) Str::uuid();
+        $video = (string) Str::uuid();
+        DB::table('episodes')->insert([
+            'id' => $id, 'season_id' => $season, 'number' => $number, 'name' => $name, 'published_at' => $published,
+        ]);
+        DB::table('media_versions')->insert([
+            'id' => $video, 'episode_id' => $id, 'kind' => 'video', 'provider' => 'local', 'state' => $state, 'source_ref' => 'episodio.mp4',
+        ]);
+        DB::table('episodes')->where('id', $id)->update(['active_video_id' => $video]);
+        $episodes[$name] = route('watch.episode', ['slug' => 'relogio-de-papel', 'episode' => $id]);
+    }
+
+    $first = route('watch.episode', ['slug' => 'relogio-de-papel', 'episode' => AuditCatalogSeeder::EPISODE]);
+    $this->get($first)->assertOk()->assertSee('data-player-next', false)
+        ->assertSee($episodes['Último da temporada'])->assertDontSee($episodes['Episódio ainda inédito']);
+    $this->get($episodes['Último da temporada'])->assertOk()->assertSee($episodes['Estreia da segunda temporada']);
+    $this->get($episodes['Estreia da segunda temporada'])->assertOk()->assertDontSee('data-player-next', false);
+    $this->get('/watch/estacao-das-orquideas')->assertOk()->assertDontSee('data-player-next', false);
+    $this->get('/tv')->assertOk()->assertDontSee('data-player-next', false);
 });
 
 it('preenche a duração de uma versão existente e mantém o metadado editorial separado', function () {

@@ -187,10 +187,9 @@ test('envia MP4 e MKV, reproduz HLS, carrega WebVTT e encerra entregas após ret
                 progress = await (await operator.request.get(endpoint)).json();
             }
             assert.equal(progress.state, 'ready');
-            const channel = await viewer.request.get('/tv', { headers: { Accept: 'application/json' } });
-            assert.equal(channel.status(), 200);
-            const { position, remaining } = await channel.json();
-            assert.ok(Math.abs(position + remaining - 8) < 0.01);
+            const titlePage = await viewer.request.get('/title/estacao-das-orquideas');
+            assert.equal(titlePage.status(), 200);
+            assert.match(await titlePage.text(), /<dt>Duração<\/dt><dd>8 s<\/dd>/);
             await toast.getByText('Obra publicada.', { exact: true }).waitFor({ timeout: 12000 });
             const box = await toast.boundingBox();
             assert.ok(box.y < 120 && operator.viewportSize().width - box.x - box.width <= 32);
@@ -438,6 +437,220 @@ test('mostra o carregamento no centro e retoma do ponto da interrupção sem ped
     }
 });
 
+test('ao terminar o episódio permite cancelar, avançar já ou deixar a contagem avançar', { timeout: 45000 }, async () => {
+    const browser = await chromium.launch();
+    try {
+        const page = await browser.newPage({ baseURL: env.CINE_CATALOG_AUDIT_URL, viewport: { width: 390, height: 800 } });
+        const first = '/watch/relogio-de-papel/episodes/10000000-0000-4000-8000-000000000003';
+        const next = '/watch/relogio-de-papel/episodes/10000000-0000-4000-8000-000000000101';
+        await page.clock.install();
+        await page.route('**' + first, async route => {
+            const response = await route.fetch();
+            const panel = `<section data-player-next hidden>
+                <p role="timer" data-next-countdown></p>
+                <button data-next-cancel>Cancelar</button>
+                <a data-next-play href="${next}">Próximo episódio</a>
+            </section>`;
+            await route.fulfill({ response, body: (await response.text()).replace('</main>', panel + '</main>') });
+        });
+        await page.route('**' + next, route => route.fulfill({ contentType: 'text/html', body: '<h1>Segundo episódio</h1>' }));
+        for (const action of ['cancelar', 'avançar', 'automático']) {
+            await page.goto(first);
+            await waitForPlayback(page);
+            await page.locator('video').evaluate(video => { video.currentTime = video.duration - 0.15; });
+            const cancel = page.getByRole('button', { name: 'Cancelar', exact: true });
+            await cancel.waitFor({ timeout: 7000 });
+            assert.match(await page.getByRole('timer').textContent(), /[78] s$/);
+            assert.equal(await page.evaluate(() => {
+                const id = globalThis.document.querySelector('[data-player]').dataset.entry;
+                return JSON.parse(globalThis.localStorage.getItem('cine.viewing'))[id].finished;
+            }), true);
+
+            if (action === 'cancelar') {
+                await cancel.click();
+                await page.clock.fastForward(9000);
+                assert.equal(new URL(page.url()).pathname, first);
+                assert.equal(await cancel.isVisible(), false);
+                continue;
+            }
+            if (action === 'avançar') await page.getByRole('link', { name: 'Próximo episódio' }).click();
+            else await page.clock.fastForward(9000);
+            await page.waitForURL('**' + next);
+        }
+    } finally {
+        await browser.close();
+    }
+});
+
+test('usa o worker do HLS.js e volta a subir a qualidade em Automática quando a rede permite', { timeout: 60000 }, async () => {
+    const browser = await chromium.launch();
+    try {
+        const page = await browser.newPage({ baseURL: env.CINE_CATALOG_AUDIT_URL });
+        await page.addInitScript(() => {
+            globalThis.HTMLVideoElement.prototype.canPlayType = () => '';
+        });
+        await page.route(/\/build\/assets\/hls-[\w-]+\.js$/, route => route.fulfill({
+            contentType: 'text/javascript',
+            body: `import Hls from ${JSON.stringify(route.request().url() + '?original=1')};
+export default class extends Hls {
+    constructor(config) {
+        super({ ...config, testBandwidth: false, abrEwmaDefaultEstimate: 180000 });
+        globalThis.testHls = this;
+    }
+}`,
+        }));
+        await page.route('**/vod/play/**/index.m3u8', route => route.fulfill({
+            contentType: 'application/vnd.apple.mpegurl',
+            body: '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=100000,RESOLUTION=192x108\nsmall.m3u8\n'
+                + '#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=384x216\nlarge.m3u8\n',
+        }));
+        const worker = page.waitForResponse(response => /\/build\/assets\/hls\.worker-[\w-]+\.js$/.test(response.url()));
+        const low = page.waitForResponse(response => response.url().endsWith('/small.m3u8'));
+        await page.goto('/watch/relogio-de-papel/episodes/10000000-0000-4000-8000-000000000003');
+        assert.equal((await low).status(), 200);
+        assert.equal((await worker).status(), 200);
+        await waitForPlayback(page);
+        assert.equal(await page.evaluate(() => globalThis.testHls.autoLevelEnabled), true);
+
+        await page.getByLabel('Opções de reprodução').click();
+        const quality = page.getByLabel('Qualidade');
+        await quality.selectOption({ label: '216p' });
+        assert.equal(await page.evaluate(() => globalThis.testHls.manualLevel), 1);
+
+        await quality.selectOption('-1');
+        assert.equal(await page.evaluate(() => globalThis.testHls.autoLevelEnabled), true);
+        assert.deepEqual(await page.evaluate(() => {
+            const hls = globalThis.testHls;
+            hls.bandwidthEstimate = 4000000;
+            return [hls.autoLevelCapping, hls.firstAutoLevel];
+        }), [-1, 1]);
+
+        const waitForBufferedPlayback = () => page.waitForFunction(() => {
+            const video = globalThis.document.querySelector('video');
+            return !video.paused && !video.seeking && video.readyState >= video.HAVE_FUTURE_DATA
+                && video.buffered.length && video.buffered.end(video.buffered.length - 1) - video.currentTime > 5;
+        });
+        await waitForBufferedPlayback();
+        assert.deepEqual(await page.evaluate(() => {
+            const hls = globalThis.testHls;
+            const video = globalThis.document.querySelector('video');
+            const source = video.currentSrc;
+            hls.trigger(hls.constructor.Events.LEVEL_SWITCHED, { level: 1 });
+            video.dispatchEvent(new globalThis.Event('waiting'));
+            const firstCap = hls.autoLevelCapping;
+            video.dispatchEvent(new globalThis.Event('waiting'));
+            return [firstCap, hls.autoLevelCapping, hls.autoLevelEnabled, video.currentSrc === source];
+        }), [-1, 0, true, true]);
+
+        await waitForBufferedPlayback();
+        assert.deepEqual(await page.evaluate(() => {
+            const hls = globalThis.testHls;
+            const video = globalThis.document.querySelector('video');
+            const source = video.currentSrc;
+            const { performance } = globalThis;
+            const now = performance.now;
+            const playbackQuality = video.getVideoPlaybackQuality;
+            let time = performance.now() + 2500;
+            const initialQuality = video.getVideoPlaybackQuality();
+            let frames = initialQuality.totalVideoFrames + 60;
+            let dropped = initialQuality.droppedVideoFrames;
+            try {
+                performance.now = () => time;
+                video.getVideoPlaybackQuality = () => ({ totalVideoFrames: frames, droppedVideoFrames: dropped });
+                hls.bandwidthEstimate = 180000;
+                for (let sample = 0; sample <= 14; sample++) {
+                    if (sample === 4) dropped += 5;
+                    video.dispatchEvent(new globalThis.Event('timeupdate'));
+                    time += 2500;
+                    frames += 60;
+                }
+                const capped = [hls.autoLevelCapping, hls.firstAutoLevel];
+                hls.bandwidthEstimate = 4000000;
+                video.dispatchEvent(new globalThis.Event('timeupdate'));
+                return [capped, hls.autoLevelCapping, hls.firstAutoLevel, hls.autoLevelEnabled, video.currentSrc === source];
+            } finally {
+                performance.now = now;
+                video.getVideoPlaybackQuality = playbackQuality;
+            }
+        }), [[0, 0], -1, 1, true, true]);
+    } finally {
+        await browser.close();
+    }
+});
+
+for (const mode of ['sob demanda', 'ao vivo']) {
+    test(`renova a autorização durante a reprodução ${mode} sem recarregar o vídeo`, { timeout: 30000 }, async () => {
+        const browser = await chromium.launch();
+        try {
+            const page = await browser.newPage({ baseURL: env.CINE_CATALOG_AUDIT_URL });
+            const episode = '/watch/relogio-de-papel/episodes/10000000-0000-4000-8000-000000000003';
+            if (mode === 'ao vivo') {
+                await page.route('**/tv', async route => {
+                    const response = await route.fetch();
+                    const body = (await response.text())
+                        .replace(/data-authorize="[^"]+"/, 'data-authorize="/playback/10000000-0000-4000-8000-000000000007/authorize"')
+                        .replace(/data-tv-position="[^"]+"/, 'data-tv-position="0"')
+                        .replace(/data-tv-remaining="[^"]+"/, 'data-tv-remaining="3600"');
+                    await route.fulfill({ response, body });
+                });
+            }
+            await page.addInitScript(() => {
+                globalThis.HTMLVideoElement.prototype.canPlayType = () => '';
+            });
+            await page.route(/\/build\/assets\/hls-[\w-]+\.js$/, route => route.fulfill({
+                contentType: 'text/javascript',
+                body: `import Hls from ${JSON.stringify(route.request().url() + '?original=1')};
+export default class extends Hls {
+    constructor(config) {
+        super({ ...config, maxBufferSize: 1, maxBufferLength: 2, maxMaxBufferLength: 2 });
+    }
+}`,
+            }));
+
+            const tickets = [];
+            let expiredRequests = 0;
+            let expired = false;
+            await page.route('**/authorize', async route => {
+                const response = await route.fetch();
+                const ticket = await response.json();
+                tickets.push(new URL('.', new URL(ticket.url, env.CINE_CATALOG_AUDIT_URL)).pathname);
+                if (expired) ticket.expiresAt = new Date(Date.now() + 240000).toISOString();
+                await route.fulfill({ response, json: ticket });
+            });
+            await page.route('**/vod/play/**', async route => {
+                if (expired && new URL(route.request().url()).pathname.startsWith(tickets[0])) {
+                    expiredRequests++;
+                    await route.fulfill({ status: 404, body: '' });
+                } else {
+                    await route.continue();
+                }
+            });
+
+            await page.goto(mode === 'ao vivo' ? '/tv' : episode);
+            await waitForPlayback(page);
+            const video = page.locator('video');
+            await page.waitForFunction(() => globalThis.document.querySelector('video').currentTime > 1.2);
+            const source = await video.evaluate(element => element.currentSrc);
+            await video.evaluate(element => {
+                element.dataset.interrupted = 'false';
+                for (const event of ['waiting', 'seeking', 'emptied']) {
+                    element.addEventListener(event, () => { element.dataset.interrupted = 'true'; }, { once: true });
+                }
+            });
+            await page.clock.setFixedTime(new Date(Date.now() + 130000));
+            expired = true;
+            await page.waitForFunction(() => globalThis.document.querySelector('video').currentTime > 5);
+            assert.equal(await video.getAttribute('data-interrupted'), 'false');
+            assert.equal(await video.evaluate(element => element.currentSrc), source);
+            assert.equal(expiredRequests, 0);
+            assert.equal(tickets.length, 2);
+            assert.notEqual(tickets[0], tickets[1]);
+        } finally {
+            await browser.close();
+        }
+    });
+}
+
 test('renova a reprodução nativa e troca a qualidade preservando posição e pausa', { timeout: 30000 }, async () => {
     const browser = await chromium.launch();
     try {
@@ -487,6 +700,7 @@ test('renova a reprodução nativa e troca a qualidade preservando posição e p
         await page.goto('/watch/relogio-de-papel/episodes/10000000-0000-4000-8000-000000000003');
         const video = page.locator('video');
         await page.waitForFunction(() => globalThis.document.querySelector('video').dataset.playing === 'true', undefined, { timeout: 5000 });
+        assert.match(await video.getAttribute('data-source-url'), /\/index\.m3u8$/);
         await page.getByRole('link', { name: 'Voltar para a ficha' }).focus();
         await page.keyboard.press('k');
         assert.equal(await video.evaluate(element => element.paused), false);
@@ -509,7 +723,7 @@ test('renova a reprodução nativa e troca a qualidade preservando posição e p
         await quality.selectOption({ label: '360p' });
         assert.match(await video.getAttribute('data-source-url'), /\/leve\.m3u8$/);
         assert.deepEqual(await video.evaluate(element => [element.paused, element.currentTime]), [true, 2]);
-        await quality.selectOption({ label: 'Automática' });
+        await quality.selectOption('-1');
         assert.match(await video.getAttribute('data-source-url'), /\/index\.m3u8$/);
         const settings = page.locator('.player-settings');
         assert.equal(await settings.getAttribute('open'), '');

@@ -71,6 +71,8 @@ Se o vídeo ainda estiver em processamento, a publicação ocorre automaticament
 
 A ficha pública, **Curtas** e **Cinne TV** usam a duração da versão ativa quando o provedor informa esse valor. A duração editorial continua disponível para filmes com player externo e versões sem medição do provedor. Depois da atualização, execute `docker compose exec app php artisan cine:backfill-video-durations` com a mesma composição usada pelo Cine para preencher as durações das versões prontas.
 
+O **Cinne TV** inclui filmes e episódios públicos com vídeo HLS disponível. A programação segue a ordem dos títulos e, dentro de cada série, a ordem das temporadas e dos episódios. Uma nova publicação passa a fazer parte do ciclo automaticamente quando a versão de vídeo está pronta e tem duração maior que zero.
+
 **Deletar obra** exige os papéis de editor e publicador. Ao confirmar, a ficha e os dados associados, incluindo episódios, capas, legendas e agendamentos, são apagados do Cine. A decisão fica no histórico de auditoria e é reaplicada na recuperação de uma cópia anterior. Os arquivos de vídeo permanecem no provedor e seguem a política de retenção dele.
 
 Na ficha, abra **Legendas em português**, confira o episódio e o nome do arquivo e envie o WebVTT de até 256 KiB com a origem. O editor pode substituir a faixa e o publicador pode retirá-la. A retirada é definitiva para essa versão do vídeo. O player renova a autorização da legenda ao ativá-la após uma pausa longa. O Cine armazena as legendas junto com o catálogo e entrega a faixa em `/captions/{version}/pt-BR.vtt` com assinatura temporária. Omita a consulta desse caminho dos logs da borda. A retirada da faixa ou do vídeo bloqueia novas entregas.

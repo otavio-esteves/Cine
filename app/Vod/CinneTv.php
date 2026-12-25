@@ -3,6 +3,8 @@
 namespace App\Vod;
 
 use App\Catalog\Catalog;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
 
 final class CinneTv
 {
@@ -12,30 +14,45 @@ final class CinneTv
             return null;
         }
 
-        $programs = $catalog->withFilmVideo($catalog->titles())
-            ->whereIn('film_video.provider', $vod->providers())
-            ->where('titles.type', 'film')->whereRaw(Catalog::FILM_DURATION.' > 0')
-            ->orderBy('titles.slug')->orderBy('titles.id')
-            ->select('titles.*')->selectRaw(Catalog::FILM_DURATION.' as playback_duration_seconds')->get();
-        $rotation = (int) $programs->sum('playback_duration_seconds');
-        if ($rotation === 0) {
+        $available = $this->films($catalog, $vod)->unionAll($this->episodes($catalog, $vod));
+        $order = 'slug, season_number, episode_number, id';
+        $programs = DB::query()->fromSub($available, 'available_programs')->select('*')
+            ->selectRaw('sum(duration) over () as rotation')
+            ->selectRaw("sum(duration) over (order by $order) as ends_at")
+            ->selectRaw("coalesce(lead(name) over (order by $order), first_value(name) over (order by $order)) as up_next");
+        $current = DB::query()->fromSub($programs, 'programs')
+            ->select('*')->selectRaw('(cast(? as bigint) % (rotation * 1000)) - ((ends_at - duration) * 1000) as position_ms', [now()->getTimestampMs()]);
+        $title = DB::query()->fromSub($current, 'current_program')
+            ->where('position_ms', '>=', 0)->whereRaw('position_ms < duration * 1000')->first();
+        if ($title === null) {
             return null;
         }
+        $position = $title->position_ms / 1000;
 
-        $position = (now()->getTimestampMs() % ($rotation * 1000)) / 1000;
-        foreach ($programs as $index => $title) {
-            $duration = (int) $title->playback_duration_seconds;
-            if ($position < $duration) {
-                return [
-                    'title' => $title,
-                    'position' => $position,
-                    'remaining' => $duration - $position,
-                    'upNext' => $programs[($index + 1) % $programs->count()]->name,
-                ];
-            }
-            $position -= $duration;
-        }
+        return ['title' => $title, 'position' => $position, 'remaining' => $title->duration - $position, 'upNext' => $title->up_next];
+    }
 
-        return null;
+    private function films(Catalog $catalog, VodGateway $vod): Builder
+    {
+        return $catalog->withFilmVideo($catalog->titles())
+            ->whereIn('film_video.provider', $vod->providers())
+            ->where('titles.type', 'film')->whereRaw(Catalog::FILM_DURATION.' > 0')
+            ->select(['titles.id', 'titles.name', 'titles.legacy_id', 'titles.active_art_id', 'titles.active_video_id', 'titles.slug'])
+            ->selectRaw('0 as season_number, 0 as episode_number, '.Catalog::FILM_DURATION.' as duration');
+    }
+
+    private function episodes(Catalog $catalog, VodGateway $vod): Builder
+    {
+        $series = $catalog->titles()->where('titles.type', 'series')
+            ->select(['titles.id', 'titles.name', 'titles.slug', 'titles.active_art_id']);
+        $duration = 'coalesce(episode_video.duration_seconds, episodes.duration_seconds)';
+
+        return $catalog->episodes()->joinSub($series, 'series', 'series.id', '=', 'seasons.title_id')
+            ->join('media_versions as episode_video', 'episode_video.id', '=', 'episodes.active_video_id')
+            ->whereIn('episode_video.provider', $vod->providers())->whereRaw("$duration > 0")
+            ->select('episodes.id')
+            ->selectRaw("concat(series.name, ' · T', seasons.number, ':E', episodes.number, ' · ', episodes.name) as name, null as legacy_id")
+            ->addSelect(['series.active_art_id', 'episodes.active_video_id', 'series.slug', 'seasons.number as season_number', 'episodes.number as episode_number'])
+            ->selectRaw("$duration as duration");
     }
 }

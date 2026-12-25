@@ -13,5 +13,10 @@
         <iframe src="{{ $embed['url'] }}" title="Player de {{ $viewing->name }}"
             sandbox="allow-scripts allow-same-origin" allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
             referrerpolicy="no-referrer" allowfullscreen></iframe>
+        @isset($nextEpisode)
+            <footer class="actions">
+                <a class="btn primary" href="{{ route('watch.episode', ['slug' => $title->slug, 'episode' => $nextEpisode->id]) }}"><x-icon name="play" /> Próximo episódio</a>
+            </footer>
+        @endisset
     </main>
 @endsection

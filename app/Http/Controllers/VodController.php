@@ -59,16 +59,17 @@ final class VodController
             : $catalog->episodes()->where('episodes.id', $episode)->where('seasons.title_id', $title->id)->first(['episodes.*', 'seasons.number as season_number']);
         $media = $viewing?->active_video_id === null ? null : $playback->publicVersion($viewing->active_video_id, $catalog);
         abort_if($media === null, 404);
+        $nextEpisode = $episode === null ? null : $playback->nextEpisode($catalog, $title->id, $viewing, $request->getHost());
         if ($media->provider === EmbeddedVideo::PROVIDER) {
             $embed = EmbeddedVideo::resolve($media->source_ref, $request->getHost());
             abort_if($embed === null, 404);
             $request->attributes->set('cine.embed_origin', $embed['origin']);
 
-            return view('catalog.watch-embed', compact('title', 'viewing', 'embed'));
+            return view('catalog.watch-embed', compact('title', 'viewing', 'embed', 'nextEpisode'));
         }
         abort_unless($vod->enabled() && $vod->supports($media->provider), 404);
 
-        return view('catalog.watch', compact('title', 'viewing'));
+        return view('catalog.watch', compact('title', 'viewing', 'nextEpisode'));
     }
 
     public function authorizePlayback(Request $request, string $version, Catalog $catalog, VodGateway $vod, Playback $playback): JsonResponse
